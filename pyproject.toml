@@ -27,6 +27,9 @@ dev = [
     "ruff==0.17.6",
     "mypy==2.4.1",
 ]
+proof = [
+    "snowflake-connector-python==4.8.1",
+]
 
 [tool.hatch.metadata]
 allow-direct-references = true

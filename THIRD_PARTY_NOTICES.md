@@ -1,6 +1,6 @@
 # Third-party notices
 
-Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, pyarrow, snowflake-snowpark-python, ruff, mypy. The build tool hatchling (1.33.0) builds the package. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
+Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, pyarrow, snowflake-snowpark-python, ruff, mypy. Optional extra `proof`: snowflake-connector-python (pinned 4.8.1). The build tool hatchling (1.33.0) builds the package. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
 
 - duckdb 2.0.1: MIT (metadata gives the license as a classifier)
 - sqlglot 30.35.0: MIT
@@ -10,6 +10,7 @@ Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev to
 - hypothesis 6.170.17: MPL-2.0
 - pyarrow 26.0.1: Apache-2.0 (writes the Parquet test files that synthbiz produces)
 - snowflake-snowpark-python 1.58.0: Apache License, Version 2.0 (installed with the `localtest` extra, which also installs pandas, numpy and other packages that this repo does not pin)
+- snowflake-connector-python 4.8.1: Apache-2.0 (the optional `proof` extra, imported only by the proof script when it runs against an account, and also installed by the Snowpark package)
 - pandas, not pinned here, installed by that extra: BSD-3-Clause
 - numpy, not pinned here, installed by that extra: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
 - ruff 0.17.6: MIT

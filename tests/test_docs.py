@@ -73,6 +73,21 @@ def test_dependency_pins_match_installed() -> None:
     assert checked == 2
 
 
+def test_proof_extra_pin_matches_installed_and_notices() -> None:
+    project = pyproject()["project"]
+    assert isinstance(project, dict)
+    pins = project["optional-dependencies"]["proof"]
+    assert len(pins) == 1
+    name, pin = pins[0].split("==")
+    assert name == "snowflake-connector-python"
+    assert importlib.metadata.version(name) == pin
+    notices = read("THIRD_PARTY_NOTICES.md")
+    assert f"{name} {pin}: Apache-2.0" in notices
+    assert name in read("scripts/list_licenses.py")
+    declared = importlib.metadata.metadata(name)["License"]
+    assert declared == "Apache-2.0"
+
+
 def test_version_matches_package() -> None:
     assert ledgersnow.__version__ == "0.1.0"
 

@@ -9,6 +9,7 @@ NAMES = [
     "hypothesis",
     "pyarrow",
     "snowflake-snowpark-python",
+    "snowflake-connector-python",
     "pandas",
     "numpy",
     "ruff",
