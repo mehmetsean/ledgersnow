@@ -308,7 +308,11 @@ def _resume_findings(parents: dict[str, list[str]], resumed: list[str]) -> list[
 
 
 FREQUENCIES = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY", "NEVER")
-START_RE = r"(?:IMMEDIATELY\b|'\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?[^']*')"
+STAMP_RE = (
+    r"'\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?: ?[A-Z_/+:0-9-]+)?'"
+)
+START_RE = rf"IMMEDIATELY|{STAMP_RE}"
+VALUE = r"('[^']*'|\S+)"
 ACTIONS = ("NOTIFY", "SUSPEND", "SUSPEND_IMMEDIATE")
 UNIT_SECONDS = {"SECOND": 1, "MINUTE": 60, "HOUR": 3600, "DAY": 86400}
 
@@ -394,11 +398,14 @@ def _resource_monitor(t: str) -> list[str]:
     freq = re.search(r"\bFREQUENCY = (\S+)", t)
     if freq and freq.group(1) not in FREQUENCIES:
         out.append("FREQUENCY must be DAILY, WEEKLY, MONTHLY, YEARLY or NEVER")
-    start = re.search(r"\bSTART_TIMESTAMP = (\S+(?: \S+)?)", t)
+    start = re.search(rf"\bSTART_TIMESTAMP = {VALUE}", t)
     if freq and freq.group(1) != "NEVER" and start is None:
         out.append("resource monitor has FREQUENCY but no START_TIMESTAMP")
-    if start and re.match(START_RE, start.group(1)) is None:
+    if start and re.fullmatch(START_RE, start.group(1)) is None:
         out.append("START_TIMESTAMP must be IMMEDIATELY or a quoted timestamp")
+    end = re.search(rf"\bEND_TIMESTAMP = {VALUE}", t)
+    if end and re.fullmatch(STAMP_RE, end.group(1)) is None:
+        out.append("END_TIMESTAMP must be a quoted timestamp")
     return out
 
 
@@ -441,6 +448,9 @@ def _create_warehouse(t: str) -> list[str]:
         out.append("warehouse has no AUTO_SUSPEND")
     if re.search(r"\bAUTO_RESUME = ", t) is None:
         out.append("warehouse has no AUTO_RESUME")
+    initial = re.search(r"\bINITIALLY_SUSPENDED = (\S+)", t)
+    if initial and initial.group(1) not in ("TRUE", "FALSE"):
+        out.append("INITIALLY_SUSPENDED must be TRUE or FALSE")
     return out
 
 
@@ -450,7 +460,10 @@ def _alter_warehouse(t: str) -> list[str]:
         return []
     if re.match(head + r"SET \S", t) is None:
         return ["alter warehouse must be SET, SUSPEND or RESUME"]
-    return _settings(t)
+    out = _settings(t)
+    if re.search(r"\bINITIALLY_SUSPENDED\b", t):
+        out.append("INITIALLY_SUSPENDED applies only to CREATE WAREHOUSE")
+    return out
 
 
 def _create_database(t: str) -> list[str]:

@@ -223,7 +223,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 
 The proof script does not create the storage integration, because that needs `ACCOUNTADMIN` or the `CREATE INTEGRATION` privilege. It also skips the ops SQL, the JSON copy and the external stage: the ops queries need account usage views and history that a fresh trial account may not hold, the JSON copy is a local harness file, and the external stage needs a cloud account.
 
-The script has `--dry-run` (prints every statement, connects to nothing), which tests use. Trial account facts: https://docs.snowflake.com/en/user-guide/admin-trial-account
+The script has `--dry-run` (prints every statement, connects to nothing), which tests use. Trial account facts: https://docs.snowflake.com/en/user-guide/admin-trial-account (read 2026-11-25)
 
 ## Repo layout (planned; the proof script, the ops queries and the demo do not exist yet)
 
