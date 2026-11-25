@@ -34,6 +34,12 @@ ANALYSIS = (
     "masked_rows, COUNT(DISTINCT source_type) AS source_types FROM {db}.{table}"
 )
 NO_SECONDARY = "USE SECONDARY ROLES NONE"
+
+
+def role_statements(role: str) -> list[str]:
+    return [f"USE ROLE {role}", NO_SECONDARY]
+
+
 ROLE_TABLES = (
     ("LEDGER_LOADER", "CORE.journal_lines"),
     ("LEDGER_ANALYST", "MART.FCT_GL_LINE"),
@@ -367,11 +373,9 @@ def security_step(names: ProofNames, sql_dir: Path) -> Step:
         f"SELECT COUNT(*) AS rows_seen_by_owner FROM {db}.CORE.journal_lines"
     )
     for dev, table in ROLE_TABLES:
-        statements.append(f"USE ROLE {names.role(dev)}")
-        statements.append(NO_SECONDARY)
+        statements += role_statements(names.role(dev))
         statements.append(ANALYSIS.format(db=db, table=table))
-    statements.append(f"USE ROLE {names.run_role}")
-    statements.append(NO_SECONDARY)
+    statements += role_statements(names.run_role)
     return Step("security", names.run_role, tuple(statements))
 
 

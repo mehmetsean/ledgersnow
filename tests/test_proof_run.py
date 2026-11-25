@@ -552,7 +552,7 @@ def test_teardown_reports_what_is_left() -> None:
     assert NAMES.run_role in left[0]
     clean_result, nothing = teardown(FakeRunner(), NAMES, NO_SCRUB)
     assert (clean_result.status, nothing) == ("ok", [])
-    assert len(clean_result.statements) == 1 + len(teardown_statements(NAMES)) + 4
+    assert len(clean_result.statements) == 2 + len(teardown_statements(NAMES)) + 4
 
 
 def test_teardown_keeps_going_after_errors() -> None:
@@ -1187,3 +1187,63 @@ def test_command_line_dry_run_in_a_clean_process() -> None:
     assert lines[1] == "-- token 0A1B2C3D"
     assert lines[-1] == f"{exists_statements(NAMES)[-1]};"
     assert result.stderr == ""
+
+
+ADMIN_PAIR = ["USE ROLE ACCOUNTADMIN", "USE SECONDARY ROLES NONE"]
+
+
+def test_teardown_sends_no_secondary_roles_right_after_the_role() -> None:
+    runner = FakeRunner()
+    result, _ = teardown(runner, NAMES, NO_SCRUB)
+    assert runner.log[:2] == ADMIN_PAIR
+    assert runner.log[2] == teardown_statements(NAMES)[0][1]
+    assert [s.sql for s in result.statements[:2]] == ADMIN_PAIR
+
+
+def test_teardown_retry_after_reconnect_sends_the_pair_first(
+    tmp_path: Path,
+) -> None:
+    first, second = Dying(), FakeRunner()
+    runners = [first, second]
+    assert go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"]) == 0
+    assert second.log[:2] == ADMIN_PAIR
+    assert second.log[2].startswith("DROP ")
+
+
+def test_teardown_still_drops_when_the_role_switch_fails() -> None:
+    runner = FakeRunner(fail={"USE ROLE": RuntimeError("no role")})
+    result, _ = teardown(runner, NAMES, NO_SCRUB)
+    assert result.status == "error"
+    assert runner.log[0] == "USE ROLE ACCOUNTADMIN"
+    assert "USE SECONDARY ROLES NONE" not in runner.log
+    assert any(s.startswith("DROP ") for s in runner.log)
+
+
+def test_read_usage_sends_the_pair_before_the_usage_query() -> None:
+    runner = FakeRunner()
+    read_usage(runner, NAMES, [], NO_SCRUB)
+    assert runner.log == [*ADMIN_PAIR, usage_statement(NAMES)]
+
+
+def test_no_bare_use_role_outside_the_helper() -> None:
+    root = Path(run.__file__).parent
+    found = []
+    for path in sorted(root.glob("*.py")):
+        for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
+            if "USE ROLE" in line and "def role_statements" not in line:
+                found.append((path.name, number, line.strip()))
+    assert found == [
+        ("plan.py", found[0][1], 'return [f"USE ROLE {role}", NO_SECONDARY]')
+    ]
+
+
+def test_an_interrupt_with_a_failed_save_returns_130(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run, "save", full_disk)
+    runner = FakeRunner(fail={"EXECUTE TASK CORE": KeyboardInterrupt()})
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 130
+    out = capsys.readouterr().out
+    assert "evidence not written: OSError" in out and "teardown: ok" in out

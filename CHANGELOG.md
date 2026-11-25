@@ -25,4 +25,5 @@
 - Proof run: an interrupt (Ctrl-C, SIGTERM, SIGHUP) still prints the left-behind and drop-by-hand lines, exits 130 or 2, and writes `interrupted` and `left_behind` to `results.json`. A usage error exits 1.
 - SQL text check: a statement must start with a known keyword, so stray text after a semicolon is a finding.
 - Docs: the time ratio range is gone from the README and the benchmark file, the external stage and the ops queries moved to a v0.2 section of the spec, and serverless task credits are named as outside the monitor and the bound.
+- Proof run: one helper sends `USE SECONDARY ROLES NONE` after every `USE ROLE`, so the teardown and the usage read are covered too, and an interrupted run whose evidence write fails exits 130 when the teardown was clean.
 - Acceptance fixes: the proof script sends USE SECONDARY ROLES NONE after each step role, the release step is three steps (17 steps, 190 statements), the headline 10.7 is named an input size ratio, the left-behind lines print before the evidence is saved, and sqlcheck reads a dollar quote only at a token start and refuses ACCOUNTADMIN and PUBLIC grant targets.

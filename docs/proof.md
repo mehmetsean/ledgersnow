@@ -75,7 +75,7 @@ Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones
 | clone_policies | run role | A clone of the database, policy references on the source and on the clone, the row count of the clone |
 | undrop | run role | `DROP TABLE`, then `UNDROP TABLE`, then the row count |
 
-The script sends `USE ROLE` and then `USE SECONDARY ROLES NONE` at the start of every step, so a step never runs with secondary roles from an earlier role. The dry run prints both lines. They are not counted in the statement numbers of the README.
+The script sends `USE SECONDARY ROLES NONE` right after every `USE ROLE`: at the start of every step, in the security step after each functional role, in the teardown and in the usage read. One helper (`role_statements` in `plan.py`, `use_role` in `run.py`) sends the pair, and a test fails if a bare `USE ROLE` appears anywhere else in the proof sources. The dry run prints both lines of every step. They are not counted in the statement numbers of the README.
 
 The statements come from the files in `sql/`, with the development names replaced by the run names in one pass (`names.py`). The statements that are not in those files (the monitor, the run role, the counts) are in `plan.py`.
 
@@ -91,7 +91,7 @@ If the teardown has an error, for example because the connection died, the scrip
 
 What the teardown does not cover: SIGKILL, a crash of the Python process, a power or network loss that also stops the script, and a stop before the connection exists (nothing is created by then). For those, run the drop statements by hand with the names printed at the start of the run, or from `--dry-run` with the same token.
 
-Exit codes: 0 when teardown found nothing left, 1 for a usage error (an unknown flag included), missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error, 130 when the run was interrupted (Ctrl-C, SIGTERM or SIGHUP) and the teardown was clean. An interrupted run still runs the teardown, prints the `left behind` and `drop by hand` lines when they apply, and writes `interrupted` and `left_behind` to `results.json`.
+Exit codes: 0 when teardown found nothing left, 1 for a usage error (an unknown flag included), missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write when the run was not interrupted (teardown has already run in that case), 2 when objects were left or teardown had an error, 130 when the run was interrupted (Ctrl-C, SIGTERM or SIGHUP) and the teardown was clean, also when the evidence could not be written. An interrupted run still runs the teardown, prints the `left behind` and `drop by hand` lines when they apply, and writes `interrupted` and `left_behind` to `results.json`.
 
 ## Evidence
 
