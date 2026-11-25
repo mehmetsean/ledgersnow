@@ -1,3 +1,5 @@
+import socket
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -22,3 +24,13 @@ def parquet_dir(tmp_path_factory: pytest.TempPathFactory, dataset: Dataset) -> P
     out = tmp_path_factory.mktemp("synthbiz_parquet")
     write_dataset(dataset, out, "parquet")
     return out
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a test tried to open a connection")
+
+    for name in ("connect", "connect_ex", "sendto", "sendmsg"):
+        monkeypatch.setattr(socket.socket, name, refuse)
+    yield

@@ -9,5 +9,6 @@ spark-warehouse/
 metastore_db/
 derby.log
 /data/
+/evidence/
 /out/
 .hypothesis/

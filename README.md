@@ -1,23 +1,35 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts and a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python stored procedure and one Snowpark Python function (run only in Snowpark local testing mode), and a JSON copy of the chart of accounts read with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN` (run only on DuckDB). The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Security as code is built: roles, grants, one masking policy and one row access policy as SQL files, a grant model with least privilege rules, and the policy bodies run on DuckDB as macros under a settable set of session roles. Attaching the policies, enforcement, `IS_ROLE_IN_SESSION` and the role hierarchy were not run on Snowflake. Cost and safe releases are built as text: a resource monitor and a small warehouse with `AUTO_SUSPEND = 60` and `AUTO_RESUME` in `sql/ops/`, an optional clustering key, `release.py` (statements for a clone, optionally as of some seconds ago, and for a database swap) and `credits.toml` with a helper that turns warehouse seconds into credits. None of it ran on Snowflake. The ops queries, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
+Status: nothing has run on Snowflake yet. This repo is a small Snowflake project for finance ledger data, with a DuckDB stand-in for local tests. No test and no workflow connects to a Snowflake account. Built: table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites from Snowflake DDL to DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas, landing and core tables, a stage with two file formats, a pipe, streams, a star schema, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts, a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams and a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python procedure and one function (run only in Snowpark local testing mode), security as code (roles, grants, a masking policy and a row access policy, with the policy bodies run on DuckDB as macros), cost and release statements as text (resource monitor, warehouse, clustering key, clone and swap), a local demo that writes an HTML report, and a proof script that the repo owner runs by hand against an account. The proof script has never been run against an account. Planned, not built: the operations queries and the external stage with its storage integration. The full plan is in [docs/spec.md](docs/spec.md).
 
-Each feature is planned to carry one of three labels:
+Why: Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and proving the SQL for them normally needs an account. This repo keeps three kinds of claims apart, so a reader can see what was run and what was not:
 
 - Ran locally: the code ran on this machine, on DuckDB for SQL that DuckDB can run.
 - Checked as text: a parser or a rule checker read the SQL and nothing executed it.
 - Written, linted, not run yet: no local tool can run it.
 
-[docs/fake-limits.md](docs/fake-limits.md) lists, for each feature, which label it gets and which statement kinds sqlglot cannot parse.
+[docs/fake-limits.md](docs/fake-limits.md) lists, for each feature, which label it gets and which statement kinds sqlglot cannot parse. All data is synthetic, made by synthbiz at a pinned commit ([DATA.md](DATA.md)).
 
 Not affiliated with Snowflake Inc.
 
-## Check what exists today
+## Check it yourself
 
 1. Install: `make setup`
 2. Run all checks: `make check`
+3. Run the local demo: `make demo`, then open `out/demo/report.html` and `out/demo-planted/report.html` in a browser.
+4. Print the proof plan without an account: `.venv/bin/python -m ledgersnow.proof.run --dry-run`
 
-`make check` runs ruff, `mypy --strict` on `src`, `tests` and `benchmarks`, a check for dash characters, the SQL text check on every file under `sql/`, `scripts/reproduce_readme.py --check` (it recomputes the row ratios and the migration list that this README and docs/benchmark.md show), and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The dev extra installs `snowflake-snowpark-python[localtest]`, and the Snowpark tests skip with a message if it is missing, and fail instead when the environment variable `CI` is set, so a CI run cannot pass without them. The test run generates a small synthbiz dataset, writes it as CSV and as Parquet (the Parquet files need pyarrow, a dev dependency), and compares the column names of both with `src/ledgersnow/schema.py`. It also loads every table through the COPY model and compares the row counts with the generated data.
+`make check` runs ruff, `mypy --strict` on `src`, `tests`, `benchmarks` and `demo`, a check for dash characters, the SQL text check on every file under `sql/`, `scripts/reproduce_readme.py --check` (it recomputes the numbers that this README and docs/benchmark.md show), and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The dev extra installs `snowflake-snowpark-python[localtest]`, and the Snowpark tests skip with a message if it is missing, and fail instead when the environment variable `CI` is set, so a CI run cannot pass without them. The test run generates a small synthbiz dataset, writes it as CSV and as Parquet (the Parquet files need pyarrow, a dev dependency), and compares the column names of both with `src/ledgersnow/schema.py`. It also loads every table through the COPY model and compares the row counts with the generated data.
+
+### Demo numbers
+
+The demo loads 304 journal lines in 3 batches (78, 96, 130), seed 42, three months. A second COPY loads no file. After a forced reload RAW holds 382 rows and CORE keeps 304. In the second report a planted entry leaves 2025-03 out of balance by 123.45. `make check` recomputes these numbers. Each report carries a label per feature, the trial balance, and the `created_by` column as three roles see it (loader, analyst, viewer). The reports load nothing from outside and say "Synthetic data only".
+
+### Proof script
+
+`docs/proof.md` has the commands, the variables, one table per step and the expected values. The plan has 15 steps and 183 statements (the statements inside the steps, not counting the `USE ROLE` line of each step, the preflight checks, the usage query and the teardown; the dry run prints all of them, and `make check` recomputes both numbers). A run creates one database, two clones, one warehouse, one resource monitor and nine roles with a random 8 digit hex token in their names, drops them in a `finally` block, and writes `evidence/<UTC time>/` with the account, user and region replaced by placeholders. The script reads credentials from environment variables only, and it stops before it creates anything unless `--yes` is given. The tests of the script run it against a fake connection and do not import `snowflake.connector`, and a test checks that. [docs/adr/0010-proof-script.md](docs/adr/0010-proof-script.md) holds the design.
+
+### Other commands
 
 The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 
@@ -45,6 +57,12 @@ To run the cost and release tests (text and arithmetic only; nothing here touche
 .venv/bin/pytest tests/test_release.py tests/test_credits.py tests/test_ops_sql.py --no-cov
 ```
 
+To run the proof script tests (a fake connection, no account):
+
+```
+.venv/bin/pytest tests/test_proof_names.py tests/test_proof_plan.py tests/test_proof_run.py tests/test_proof_evidence.py tests/test_proof_docs.py --no-cov
+```
+
 The settings and the credit rates are explained in [docs/cost.md](docs/cost.md). The clustering key file is optional and makes no speed claim: the documentation describes clustering for tables of multiple terabytes, and this data is far smaller.
 
 To run the benchmark (DuckDB on this machine, not Snowflake):
@@ -53,7 +71,19 @@ To run the benchmark (DuckDB on this machine, not Snowflake):
 .venv/bin/python benchmarks/run.py --sizes medium --months 12
 ```
 
-It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run: in [docs/benchmark.md](docs/benchmark.md) the full rebuild took between 1.0 and 3.3 times as long as the incremental path across six sets, and the ratio was larger for the larger sets. Treat the time ratio as a rough range.
+It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run: in [docs/benchmark.md](docs/benchmark.md) the full rebuild took between 1.0 and 3.3 times as long as the incremental path across six sets. `make check` compares this range with the table in that file. Treat the time ratio as a rough range.
+
+## What ran locally and what did not
+
+| Area | Label |
+| --- | --- |
+| Tables, views, MERGE, window functions, trial balance | Ran locally on DuckDB |
+| COPY INTO and stages, streams | Ran locally as models of the documented rules, not Snowflake |
+| Policy bodies (masking, row access) | Ran locally as DuckDB macros |
+| Snowpark procedure and function | Ran locally in Snowpark local testing mode (DataFrame API only) |
+| All DDL for stages, streams, tasks, dynamic tables, policies, roles, grants, resource monitor, warehouse, clone | Checked as text |
+| Pipe | Written, linted, not run yet |
+| Everything on an account (the proof script) | Written, linted, not run yet |
 
 ## Limits
 
@@ -63,7 +93,9 @@ It compares both final tables first and prints the timings only if they match. F
 - The Snowpark procedure and function ran only in Snowpark local testing mode. They were never registered or called on Snowflake, and `sql/snowpark/register.sql` is checked as text only. Local testing mode returns sums as floating point numbers, so very large sums are not exact in that mode.
 - The `localtest` extra installs pandas and numpy, which this repo does not pin, so those versions can change between installs.
 - The JSON copy ran on DuckDB `JSON` after rewrites in `dialect.py`. How Snowflake stores or flattens a `VARIANT` column was not run.
-- The migration runner works on DuckDB only. A runner for a real account is planned and not built.
+- The migration runner works on DuckDB only. The proof script runs the migration files as text on an account, without this runner and without the checksum table.
+- The proof script was never run against an account. Its plan is checked as text and run against a fake connection that models nothing about Snowflake. The privileges it grants to its run role are our reading of the documentation ([docs/proof.md](docs/proof.md)). It does not create the storage integration, the external stage or the `AUTO_INGEST` pipe, and it does not apply `sql/ops/resource_monitor.sql`.
+- The demo report is made of DuckDB results and model results. The label of each feature says which.
 - The COPY INTO model is our reading of the Snowflake documentation, run on DuckDB. It is not Snowflake. [docs/fake-limits.md](docs/fake-limits.md) lists each rule and what is not modeled.
 - The stage, file formats and COPY statements are checked as text only. The pipe definition is written, linted, not run yet.
 - A forced reload duplicates rows in `RAW`. The MERGE into `CORE` on the primary key is the second layer, and a test shows that `CORE` stays the same.

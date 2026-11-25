@@ -34,7 +34,7 @@ R roles, G grants. Parsing is one pass over the statements, O(G). Inheritance by
 
 ## Consequences
 
-- A passing test shows that the policy logic and the grant rules are consistent with our reading of the documentation. It does not show that Snowflake accepts the statements or enforces the policies. The proof script is planned to be the only check against an account.
+- A passing test shows that the policy logic and the grant rules are consistent with our reading of the documentation. It does not show that Snowflake accepts the statements or enforces the policies. The proof script is the only check against an account, and it was never run.
 - The macro does not follow the role hierarchy, so a test cannot show what a role that inherits `LEDGER_ANALYST` (such as `SYSADMIN`) sees.
 - The least privilege rules name the roles `LEDGER_LOADER`, `LEDGER_ANALYST` and `LEDGER_VIEWER` as defaults. Other role names need the keyword arguments.
 - The row access policy maps the loader to every source type. A narrower map would hide rows from the MERGE. The loader sees the mask in `created_by` when it reads, and the MERGE does not need the clear value.

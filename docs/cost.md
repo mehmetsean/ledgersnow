@@ -27,7 +27,7 @@ The documentation describes clustering as useful for tables with a large number 
 
 `warehouse_credits` in `src/ledgersnow/credits.py` turns the seconds of one run into credits: rate times the larger of the seconds and 60, divided by 3600. Examples that can be checked by hand: an X-Small run of 3600 seconds is 1 credit, a Small run of 1800 seconds is 1 credit, and an X-Small run of 90 seconds is 0.025 credits. `tests/test_credits.py` also compares the function with the billing table on the documentation page (for example X-Small for 61 seconds is 0.017, X-Large for 61 seconds is 0.271). Those values are rounded on the page, so the test allows a difference of 0.002.
 
-Local runs report no credits. Today `warehouse_credits` is used only by its own tests, and `credits.py` is used by `sqlcheck` to read the size list. The proof script, which is not built, is planned to use it to convert warehouse seconds into credits in its evidence.
+Local runs report no credits. Today `warehouse_credits` is used only by its own tests, and `credits.py` is used by `sqlcheck` to read the size list. The proof script uses it (`read_usage` in `proof/run.py`) to compute an upper bound in credits from the wall time of a run, as if an `XSMALL` warehouse ran the whole time. That number is a bound computed from `credits.toml`, not billing data, and the script was never run.
 
 ## Other settings that cost credits
 
@@ -43,6 +43,6 @@ Local runs report no credits. Today `warehouse_credits` is used only by its own 
 
 - No statement here ran on Snowflake. Edition, region and cloud can change what is allowed.
 - Credit rates come from one documentation page on one date. Check the page before relying on a number.
-- The monitor quota of 10 is a demo value, not advice for a real account.
+- The monitor quota of 10 is a demo value, not advice for a real account. The proof script does not apply `resource_monitor.sql`: it creates its own monitor with a quota of 2 credits and triggers at 50, 90 and 100 percent, built in `plan.py`.
 
 Decision support only. Not legal, tax, accounting or assurance advice. No guarantee of compliance.

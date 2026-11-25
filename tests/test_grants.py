@@ -335,6 +335,10 @@ ERRORS = [
         "empty privilege in: GRANT SELECT, ON TABLE A.B.C TO ROLE R",
     ),
     (
+        "GRANT ROLE a TO ROLE b WITH GRANT OPTION",
+        "grant form is not supported: GRANT ROLE A TO ROLE B WITH GRANT OPTION",
+    ),
+    (
         "GRANT SELECT ON ALL TABLES IN WAREHOUSE x TO ROLE r",
         "grant object is not supported: GRANT SELECT ON ALL TABLES IN WAREHOUSE X TO ROLE R",
     ),

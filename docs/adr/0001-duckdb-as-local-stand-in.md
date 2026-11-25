@@ -8,4 +8,4 @@ Options: Snowpark local testing mode for everything (the Snowflake documentation
 
 Decision: DuckDB 2.0.1 runs the SQL that it can run, after a small translation step (`dialect.py`). Statement kinds with no local equivalent are listed in `SKIPPED` with a reason and are checked as text only.
 
-Consequence: every feature is planned to carry one of three labels: ran locally, checked as text, written and not run yet. DuckDB is not Snowflake, so a passing test says nothing about Snowflake behavior. [fake-limits.md](../fake-limits.md) lists what is not run.
+Consequence: every feature carries one of three labels: ran locally, checked as text, written and not run yet. The demo report shows them. DuckDB is not Snowflake, so a passing test says nothing about Snowflake behavior. [fake-limits.md](../fake-limits.md) lists what is not run.
