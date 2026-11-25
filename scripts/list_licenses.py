@@ -7,6 +7,7 @@ NAMES = [
     "pytest-cov",
     "pytest-xdist",
     "hypothesis",
+    "pyarrow",
     "ruff",
     "mypy",
 ]

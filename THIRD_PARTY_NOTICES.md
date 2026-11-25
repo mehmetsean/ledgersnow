@@ -1,6 +1,6 @@
 # Third-party notices
 
-Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, ruff, mypy. The build tool hatchling (1.33.0) builds the package. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
+Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, pyarrow, ruff, mypy. The build tool hatchling (1.33.0) builds the package. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
 
 - duckdb 2.0.1: MIT (metadata gives the license as a classifier)
 - sqlglot 30.35.0: MIT
@@ -8,6 +8,7 @@ Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev to
 - pytest-cov 7.1.0: MIT
 - pytest-xdist 3.8.0: MIT
 - hypothesis 6.170.17: MPL-2.0
+- pyarrow 26.0.1: Apache-2.0 (writes the Parquet test files that synthbiz produces)
 - ruff 0.17.6: MIT
 - mypy 2.4.1: MIT
 

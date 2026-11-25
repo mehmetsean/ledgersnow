@@ -2,6 +2,7 @@ import csv
 import re
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from ledgersnow.schema import TABLES, TableSpec, columns
@@ -78,5 +79,17 @@ def test_columns_match_csv_header(source_dir: Path) -> None:
         with open(source_dir / f"{name}.csv", encoding="utf-8", newline="") as handle:
             header = next(csv.reader(handle))
         assert header == list(spec.columns), name
+        checked += 1
+    assert checked == len(TABLE_NAMES)
+
+
+def test_columns_match_parquet_names(parquet_dir: Path) -> None:
+    checked = 0
+    for name, spec in TABLES.items():
+        path = str(parquet_dir / f"{name}.parquet")
+        found = duckdb.connect().execute(
+            "SELECT * FROM read_parquet(?) LIMIT 0", [path]
+        )
+        assert [d[0] for d in found.description] == list(spec.columns), name
         checked += 1
     assert checked == len(TABLE_NAMES)

@@ -1,6 +1,6 @@
 # ledgersnow spec (v0.1)
 
-Status: the scaffold, schema, migration runner, dialect rewrites, SQL text checks, migrations V001 and V002 and the fake-limits list are built. Everything else below is planned, not built. Nothing has run on Snowflake.
+Status: the scaffold, schema, migration runner, dialect rewrites, SQL text checks, migrations V001 to V004, the stage, file format and COPY INTO model with its first layer of reload rules (the MERGE into `CORE` is not built), and the fake-limits list are built. Everything else below is planned, not built. Nothing has run on Snowflake.
 
 ## Problem
 
@@ -15,7 +15,7 @@ The project is planned not to repeat the dbt models of the sister project ledger
 - Data engineers and analytics engineers who want a compact, checkable Snowflake layout for finance data.
 - Trainers who need a runnable example with known synthetic data, known planted anomalies and an honest list of what was not run.
 
-## Scope (v0.1, planned except item 1)
+## Scope (v0.1, built: item 1 and item 2 except the CORE MERGE layer; the rest is planned)
 
 1. Numbered SQL migrations (`sql/migrations/V001__*.sql` and up) with a runner that records applied versions and checksums in a `meta` table, and refuses a changed file.
 2. Load: internal stage, named file formats (CSV and Parquet), COPY INTO for the synthbiz tables, reload safety, and a pipe definition for continuous loading.
@@ -43,7 +43,7 @@ synthbiz generate --seed 42 --months 12 --size small --anomaly-rate 0.02 --out d
 synthbiz generate --seed 42 --months 12 --size small --anomaly-rate 0.02 --format parquet --out data/parquet
 ```
 
-Parquet output needs the synthbiz `parquet` extra. Files are `<table>.csv` or `<table>.parquet` for the ten tables, plus `labels.csv` and `manifest.json`. Column names are planned to be read from `synthbiz.schema.columns()` at the pinned tag, and a test compares them with the CSV header row and with the Parquet column names. Names used here, as in synthbiz `schema.py`:
+Parquet output needs the synthbiz `parquet` extra. Files are `<table>.csv` or `<table>.parquet` for the ten tables, plus `labels.csv` and `manifest.json`. Column names are read from `synthbiz.schema.columns()` at the pinned tag, and tests compare them with the CSV header row and with the Parquet column names. Names used here, as in synthbiz `schema.py`:
 
 - `chart_of_accounts`: account_id, account_name, account_type, normal_balance, role
 - `journal_lines`: line_id, je_id, line_no, posting_date, period, account_id, debit_cents, credit_cents, memo, source_type, source_id, created_by, approved_by
@@ -111,13 +111,13 @@ A free emulator: LocalStack publishes a Snowflake emulator image. As read on 202
 
 ## Modules and typed public APIs (src/ledgersnow/)
 
-Built: `schema.py`, `migrate.py`, `dialect.py` and `sqlcheck.py`. Every other module below is planned and not built. Public functions are planned to be fully typed. `mypy --strict` runs on `src/` and `tests/` together.
+Built: `schema.py`, `migrate.py`, `dialect.py`, `sqlcheck.py` and `fake_copy.py`. Every other module below is planned and not built. Public functions are planned to be fully typed. `mypy --strict` runs on `src/` and `tests/` together.
 
 - `schema.py`: `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[str, ...], primary_key: tuple[str, ...])`; `TABLES: Mapping[str, TableSpec]` read from synthbiz; `def columns(table: str) -> list[str]`.
 - `migrate.py`: `class MigrationError(ValueError)`; `@dataclass(frozen=True) class Migration(version: int, name: str, sql: str, checksum: str)`; `def load_migrations(folder: Path) -> list[Migration]` (gaps, duplicates and bad names raise); `def apply(conn: Connection, migrations: Sequence[Migration]) -> list[int]` (applies only new versions, raises if an applied checksum changed).
 - `dialect.py`: `def to_duckdb(statement: str) -> str | None` (None means "skip, not runnable", with the reason in `SKIPPED: Mapping[str, str]`); each rewrite has a test.
 - `sqlcheck.py`: `@dataclass(frozen=True) class Finding(file: str, statement_no: int, kind: str, message: str)`; `def check_file(path: Path) -> list[Finding]`; `def split_statements(text: str) -> list[str]` (handles `$$` bodies and quoted semicolons).
-- `fake_copy.py` (planned): `@dataclass(frozen=True) class LoadRecord(table: str, file_name: str, checksum: str, loaded_at: datetime)`; `class FakeStage`; `def copy_into(conn, table: str, stage: FakeStage, pattern: str, *, force: bool = False, load_uncertain: bool = False, now: datetime) -> CopyResult` (file counts loaded and skipped, rows loaded).
+- `fake_copy.py`: `class CopyError(ValueError)`; `@dataclass(frozen=True) class StagedFile(name, path, checksum, staged_at)`; `@dataclass(frozen=True) class LoadRecord(table: str, file_name: str, checksum: str, loaded_at: datetime)`; `@dataclass(frozen=True) class CopyResult(files_loaded, files_skipped, files_uncertain, rows_loaded)`; `class FakeStage(folder)` with `put(source, *, now, name=None)` and `files()`; `def copy_into(conn, table: str, stage: FakeStage, pattern: str, *, force: bool = False, load_uncertain: bool = False, now: datetime, batch_id: str | None = None) -> CopyResult`; `def load_history(conn, table) -> list[LoadRecord]`.
 - `fake_stream.py` (planned): `class FakeStream(source: str, append_only: bool)` with `def read(conn) -> list[Change]` and `def consume(conn) -> int`, modeling only the rules in the Design section.
 - `warehouse.py` (planned): `def load_batch(conn, batch: Batch) -> BatchResult`; `def merge_core(conn, stream: FakeStream) -> int`; `def build_mart(conn) -> None`.
 - `policy.py` (planned): `def install_macros(conn: Connection, policy_sql: Path) -> list[str]` (creates DuckDB macros from the policy bodies in `sql/security/policies.sql`, so the SQL under test is the SQL that ships); `def with_session_roles(conn: Connection, roles: Sequence[str]) -> None`.
@@ -128,7 +128,7 @@ Built: `schema.py`, `migrate.py`, `dialect.py` and `sqlcheck.py`. Every other mo
 
 ## Algorithm complexity
 
-Planned design: N rows in a batch, T total rows in `CORE`, F staged files, R roles, G grants, S statements, K key values. COPY model: O(F) metadata lookups (hash map on file name) plus O(N) read. MERGE on the key: O(N) with a hash join on `line_id`, memory O(K) in the fake. Full rebuild: O(T). Incremental merge: O(N), the point of the benchmark. Trial balance: one hash aggregate by (period, account_id), O(T) full or O(N) for the affected periods. Migration runner: O(M) for M files, one hash each. Grant check: O(G) building a role graph, O(R + G) reachability for inherited privileges. Task graph check: O(S + edges) by topological sort. Statement splitter: one pass, O(characters).
+Planned design: N rows in a batch, T total rows in `CORE`, F staged files, R roles, G grants, S statements, K key values. COPY model: O(H) to read the load history of one table (H rows inside the 64 day window), O(F log F) to list the staged files, plus O(N) to read the matched files. MERGE on the key: O(N) with a hash join on `line_id`, memory O(K) in the fake. Full rebuild: O(T). Incremental merge: O(N), the point of the benchmark. Trial balance: one hash aggregate by (period, account_id), O(T) full or O(N) for the affected periods. Migration runner: O(M) for M files, one hash each. Grant check: O(G) building a role graph, O(R + G) reachability for inherited privileges. Task graph check: O(S + edges) by topological sort. Statement splitter: one pass, O(characters).
 
 ## Tests
 
@@ -137,7 +137,7 @@ Planned tests, except the migration, dialect and SQL text items: pytest with `-n
 - Migrations: files load in order; a gap, a duplicate version, a bad file name and a changed checksum each raise a named error (exact `match` strings with `re.escape`); a version recorded as applied but missing from the folder raises; applying twice applies nothing the second time; a failure inside a migration (including a non-database error) rolls back; an empty folder returns an empty list.
 - Dialect: one test per rewrite rule with a hand-written input and output; a property test that a statement with no rewrite keyword is unchanged and quoted text is never changed; a test that every migration either translates or appears in `SKIPPED` with a reason.
 - SQL text checks: every `.sql` file under `sql/` passes `check_file`; negative cases for each structural rule (a task with no `WHEN` and a schedule on a child, a dynamic table with a lag below 60 seconds, a stream with no source, a policy with a mismatched return type); a statement split test with `;` inside quotes and `$$` bodies.
-- Load (fake): first load loads all files; second load loads none and row counts stay equal; changing a file loads it again; `FORCE` doubles the rows in `RAW` and the `CORE` MERGE leaves `CORE` unchanged (the two-layer claim); a file older than 64 days with no load history is skipped, and loaded with `load_uncertain`; the clock is injected and set to realistic Unix times. A run against real synthbiz output (both CSV and Parquet), with row counts above zero and equal to the manifest counts.
+- Load (fake, built; the `CORE` part of the two-layer claim is planned): first load loads all files; second load loads none and row counts stay equal; changing a file loads it again; `FORCE` doubles the rows in `RAW` and the `CORE` MERGE leaves `CORE` unchanged (the two-layer claim); a file older than 64 days with no load history is skipped, and loaded with `load_uncertain`; the clock is injected and set to realistic Unix times. A run against real synthbiz output (both CSV and Parquet), with row counts above zero and equal to the row counts of the generated dataset (the synthbiz manifest holds no per-table counts).
 - Change capture: a MERGE of batch N then batch N plus a corrected row gives the hand-derived `CORE` state; the model of a standard stream returns a delete and insert pair for a changed row; the model of an append-only stream does not return deletes; consuming advances the offset and a second read is empty; two source rows with the same key in one batch are deduplicated before MERGE (the nondeterminism case).
 - Star schema and dynamic table body: trial balance totals match an independent pure Python sum over the CSV; debits equal credits for every period in clean data; planted unbalanced entries from `labels.csv` show up as nonzero differences, with a row count above zero; a five-entry hand-derived fixture.
 - Snowpark: `reconcile` run in local testing mode on a small table gives the hand-derived summary and writes the result table; `aging_bucket` boundaries (0, 30, 31, 60, 61, 90, 91, None, negative); the registration SQL for both objects is text checked. Tests that need local testing mode skip with a clear message if the extra is missing, and the local check installs it.
@@ -172,7 +172,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 ## Planned order of work
 
 1. (Built.) Scaffold, schema from synthbiz, numbered migrations, the DuckDB harness (`dialect.py`, `sqlcheck.py`), and the written list of what the fake cannot run.
-2. Load: stage, file formats, COPY model, reload safety, the pipe definition, property tests.
+2. (Built, except the MERGE into `CORE`, which belongs to step 3.) Load: stage, file formats, COPY model, reload safety, the pipe definition, property tests.
 3. Change capture: stream model, task graph, MERGE into `CORE`, the dynamic table, the small star schema. A walking skeleton runs end to end at this step.
 4. Snowpark: one stored procedure and one function, with local testing mode tests.
 5. Security as code: roles, grants, one masking policy, one row access policy, tests.
@@ -196,7 +196,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 
 The script has `--dry-run` (prints every statement, connects to nothing), which tests use. Trial account facts: https://docs.snowflake.com/en/user-guide/admin-trial-account
 
-## Repo layout (planned; only schema, migrate, dialect and sqlcheck exist today)
+## Repo layout (planned; only schema, migrate, dialect, sqlcheck and fake_copy exist today)
 
 ```
 sql/migrations/        V001__*.sql and up
