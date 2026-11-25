@@ -1,0 +1,358 @@
+import logging
+import re
+import stat
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
+logging.getLogger("sqlglot").setLevel(logging.ERROR)
+
+MAX_FILE_BYTES = 1_000_000
+
+Seg = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class Finding:
+    file: str
+    statement_no: int
+    kind: str
+    message: str
+
+
+def _read_token(text: str, i: int) -> tuple[str, int, bool]:
+    n = len(text)
+    ch = text[i]
+    two = text[i : i + 2]
+    if ch == "'":
+        j = i + 1
+        while j < n:
+            if text[j] == "\\":
+                j += 2
+            elif text[j] == "'":
+                return "string", j + 1, True
+            else:
+                j += 1
+        return "string", n, False
+    if ch == '"':
+        j = text.find('"', i + 1)
+        if j < 0:
+            return "ident", n, False
+        return "ident", j + 1, True
+    if two == "$$":
+        j = text.find("$$", i + 2)
+        if j < 0:
+            return "dollar", n, False
+        return "dollar", j + 2, True
+    if two == "/*":
+        j = text.find("*/", i + 2)
+        if j < 0:
+            return "comment", n, False
+        return "comment", j + 2, True
+    j = text.find("\n", i)
+    if j < 0:
+        return "comment", n, True
+    return "comment", j, True
+
+
+def _starts_token(text: str, i: int) -> bool:
+    ch = text[i]
+    two = text[i : i + 2]
+    return ch in "'\"" or two in ("$$", "/*", "--", "//")
+
+
+def scan(text: str) -> tuple[list[list[Seg]], str | None]:
+    statements: list[list[Seg]] = []
+    current: list[Seg] = []
+    code: list[str] = []
+    open_kind: str | None = None
+    i = 0
+    n = len(text)
+
+    def flush() -> None:
+        if code:
+            current.append(("code", "".join(code)))
+            code.clear()
+
+    while i < n:
+        if text[i] == ";":
+            flush()
+            statements.append(current)
+            current = []
+            i += 1
+        elif _starts_token(text, i):
+            flush()
+            kind, end, closed = _read_token(text, i)
+            current.append((kind, text[i:end]))
+            if not closed:
+                open_kind = kind
+            i = end
+        else:
+            code.append(text[i])
+            i += 1
+    flush()
+    statements.append(current)
+    return statements, open_kind
+
+
+def _has_content(segs: Sequence[Seg]) -> bool:
+    for kind, text in segs:
+        if kind == "comment":
+            continue
+        if text.strip():
+            return True
+    return False
+
+
+def split_statements(text: str) -> list[str]:
+    statements, _ = scan(text)
+    out = []
+    for segs in statements:
+        if _has_content(segs):
+            out.append("".join(t for _, t in segs).strip())
+    return out
+
+
+def normalize(statement: str) -> str:
+    statements, _ = scan(statement)
+    parts = []
+    for segs in statements:
+        for kind, text in segs:
+            parts.append(" " if kind == "comment" else text)
+        parts.append(" ")
+    return " ".join("".join(parts).upper().split())
+
+
+NAME = r'(?:"[^"]+"|[A-Z0-9_$]+)(?:\.(?:"[^"]+"|[A-Z0-9_$]+)){0,2}'
+OBJECTS = (
+    "DYNAMIC TABLE|MASKING POLICY|ROW ACCESS POLICY|RESOURCE MONITOR|FILE FORMAT"
+    "|STREAM|TASK|PIPE|WAREHOUSE|ROLE|STAGE|TABLE|VIEW|SCHEMA|DATABASE"
+    "|PROCEDURE|FUNCTION|USER"
+)
+KIND_RE = re.compile(
+    rf"(CREATE|ALTER|DROP) (?:OR REPLACE )?"
+    rf"(?:(?:TRANSIENT|TEMPORARY|SECURE|LOCAL|GLOBAL|VOLATILE) )*({OBJECTS})\b"
+)
+
+
+def statement_kind(normalized: str) -> str:
+    match = KIND_RE.match(normalized)
+    if match:
+        return f"{match.group(1)} {match.group(2)}"
+    words = normalized.split(" ", 1)
+    return words[0]
+
+
+def _stream(t: str) -> list[str]:
+    head = rf"CREATE (OR REPLACE )?STREAM (IF NOT EXISTS )?{NAME} "
+    if re.match(head + rf"(ON (TABLE|VIEW|STAGE|EXTERNAL TABLE) |CLONE ){NAME}", t):
+        return []
+    return ["stream has no source object (expected ON TABLE name)"]
+
+
+def _task(t: str) -> list[str]:
+    out = []
+    has_schedule = re.search(r"\bSCHEDULE = '", t) is not None
+    has_after = re.search(rf"\bAFTER {NAME}", t) is not None
+    if has_schedule and has_after:
+        out.append("task has SCHEDULE and AFTER (only the root task has a schedule)")
+    if not has_schedule and not has_after:
+        out.append("task has neither SCHEDULE nor AFTER")
+    if has_schedule and not has_after and " WHEN " not in t:
+        out.append("root task has no WHEN condition")
+    if " AS " not in t:
+        out.append("task has no AS body")
+    return out
+
+
+UNIT_SECONDS = {"SECOND": 1, "MINUTE": 60, "HOUR": 3600, "DAY": 86400}
+
+
+def _dynamic_table(t: str) -> list[str]:
+    out = []
+    lag = re.search(
+        r"\bTARGET_LAG = (?:'(\d{1,9}) (SECOND|MINUTE|HOUR|DAY)S?'|(\S+))", t
+    )
+    if lag is None:
+        out.append("dynamic table has no TARGET_LAG")
+    elif lag.group(1) is not None:
+        seconds = int(lag.group(1)) * UNIT_SECONDS[lag.group(2)]
+        if seconds < 60:
+            out.append("TARGET_LAG is below 60 seconds")
+    elif lag.group(3) != "DOWNSTREAM":
+        out.append("TARGET_LAG is not a lag string or DOWNSTREAM")
+    if re.search(r"\bWAREHOUSE = \S", t) is None:
+        out.append("dynamic table has no WAREHOUSE")
+    if re.search(r"\bAS (SELECT|WITH|\()", t) is None:
+        out.append("dynamic table has no AS query")
+    return out
+
+
+TYPE = r"([A-Z0-9_]+(?: ?\([0-9, ]*\))?)"
+POLICY_HEAD = rf"CREATE (?:OR REPLACE )?(?:MASKING|ROW ACCESS) POLICY (?:IF NOT EXISTS )?{NAME} AS"
+
+
+def _masking(t: str) -> list[str]:
+    match = re.match(
+        rf"{POLICY_HEAD} \( ?\w+ {TYPE}(?:, [^)]*)?\) RETURNS {TYPE} ->", t
+    )
+    if match is None:
+        return ["masking policy header not recognized (AS (arg TYPE) RETURNS TYPE ->)"]
+    if match.group(1).replace(" ", "") != match.group(2).replace(" ", ""):
+        return ["masking policy return type differs from the first argument type"]
+    return []
+
+
+def _row_access(t: str) -> list[str]:
+    if re.match(rf"{POLICY_HEAD} \(.*\) RETURNS BOOLEAN ->", t):
+        return []
+    return ["row access policy must have AS (args) RETURNS BOOLEAN ->"]
+
+
+def _pipe(t: str) -> list[str]:
+    if re.search(r"\bAS COPY INTO \S", t):
+        return []
+    return ["pipe has no AS COPY INTO statement"]
+
+
+def _resource_monitor(t: str) -> list[str]:
+    out = []
+    if re.search(r"\bCREDIT_QUOTA = \d", t) is None:
+        out.append("resource monitor has no CREDIT_QUOTA")
+    action = r"(NOTIFY|SUSPEND_IMMEDIATE|SUSPEND)"
+    if re.search(rf"\bTRIGGERS ON \d+ PERCENT DO {action}", t) is None:
+        out.append("resource monitor has no trigger (ON n PERCENT DO action)")
+    return out
+
+
+def _role(t: str) -> list[str]:
+    if re.fullmatch(rf"CREATE (OR REPLACE )?ROLE (IF NOT EXISTS )?{NAME}", t):
+        return []
+    return ["role statement must be CREATE ROLE name"]
+
+
+def _alter_task(t: str) -> list[str]:
+    tail = r"(RESUME|SUSPEND|REFRESH|(SET|UNSET|MODIFY|ADD|REMOVE) \S.*)"
+    if re.fullmatch(rf"ALTER TASK (IF EXISTS )?{NAME} {tail}", t):
+        return []
+    return ["alter task must end in RESUME, SUSPEND, REFRESH or SET, UNSET, MODIFY"]
+
+
+def _alter_table_policy(t: str) -> list[str]:
+    masking = rf"MODIFY COLUMN {NAME} (SET|UNSET) MASKING POLICY( {NAME})?"
+    rap_add = rf"ADD ROW ACCESS POLICY {NAME} ON \( ?{NAME}(, ?{NAME})* ?\)"
+    rap_drop = rf"DROP ROW ACCESS POLICY {NAME}"
+    if re.fullmatch(
+        rf"ALTER TABLE (IF EXISTS )?{NAME} ({masking}|{rap_add}|{rap_drop})", t
+    ):
+        return []
+    return ["alter table policy statement not recognized"]
+
+
+RULES: dict[str, Callable[[str], list[str]]] = {
+    "CREATE STREAM": _stream,
+    "CREATE TASK": _task,
+    "CREATE DYNAMIC TABLE": _dynamic_table,
+    "CREATE MASKING POLICY": _masking,
+    "CREATE ROW ACCESS POLICY": _row_access,
+    "CREATE PIPE": _pipe,
+    "CREATE RESOURCE MONITOR": _resource_monitor,
+    "CREATE ROLE": _role,
+    "ALTER TASK": _alter_task,
+    "ALTER TABLE POLICY": _alter_table_policy,
+}
+
+
+def kind_of(statement: str) -> str:
+    norm = normalize(statement)
+    kind = statement_kind(norm)
+    if kind == "ALTER TABLE" and " POLICY " in norm:
+        return "ALTER TABLE POLICY"
+    return kind
+
+
+def check_statement(statement: str) -> list[tuple[str, str]]:
+    norm = normalize(statement)
+    kind = kind_of(statement)
+    rule = RULES.get(kind)
+    if rule is not None:
+        return [(kind, m) for m in rule(norm)]
+    try:
+        tree = sqlglot.parse_one(statement, read="snowflake")
+    except SqlglotError as err:
+        first = str(err).splitlines()[0][:120]
+        return [(kind, f"parse error: {first}")]
+    if isinstance(tree, exp.Command):
+        return [(kind, "generic command in sqlglot and no rule covers this kind")]
+    return []
+
+
+def check_text(text: str, file: str = "<text>") -> list[Finding]:
+    _, open_kind = scan(text)
+    statements = split_statements(text)
+    out = []
+    for number, statement in enumerate(statements, start=1):
+        for kind, message in check_statement(statement):
+            out.append(Finding(file, number, kind, message))
+    if open_kind is not None:
+        out.append(Finding(file, len(statements), "FILE", f"unterminated {open_kind}"))
+    return out
+
+
+def check_file(path: Path) -> list[Finding]:
+    name = str(path)
+    try:
+        info = path.lstat()
+    except OSError as err:
+        return [Finding(name, 0, "FILE", f"cannot read file: {err.strerror}")]
+    if not stat.S_ISREG(info.st_mode):
+        return [Finding(name, 0, "FILE", "not a regular file")]
+    if info.st_size > MAX_FILE_BYTES:
+        return [Finding(name, 0, "FILE", f"file is larger than {MAX_FILE_BYTES} bytes")]
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except OSError as err:
+        return [Finding(name, 0, "FILE", f"cannot read file: {err.strerror}")]
+    except UnicodeDecodeError:
+        return [Finding(name, 0, "FILE", "file is not valid UTF-8")]
+    return check_text(text, name)
+
+
+def find_sql_files(roots: Sequence[Path]) -> list[Path]:
+    files: list[Path] = []
+    for root in roots:
+        if root.is_dir():
+            files.extend(sorted(root.rglob("*.sql")))
+        else:
+            files.append(root)
+    return files
+
+
+def _show(text: str) -> str:
+    return text.encode("unicode_escape").decode("ascii")
+
+
+def main(argv: Sequence[str]) -> int:
+    files = find_sql_files([Path(a) for a in argv])
+    if not files:
+        print("no sql files found")
+        return 1
+    count = 0
+    for path in files:
+        for f in check_file(path):
+            print(f"{_show(f.file)}:{f.statement_no}: {f.kind}: {_show(f.message)}")
+            count += 1
+    if count:
+        print(f"{count} finding(s) in {len(files)} file(s)")
+        return 1
+    print(f"sql text check ok: {len(files)} file(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
