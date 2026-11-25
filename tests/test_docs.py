@@ -203,13 +203,13 @@ def test_every_job_has_timeout_and_runner_condition() -> None:
 def test_codeql_job_is_skipped_while_the_repo_is_private() -> None:
     workflow = read(".github/workflows/codeql.yml")
     assert workflow.count("runs-on:") == 1
+    assert "schedule:" not in workflow
+    assert "timeout-minutes: 30" in workflow
     assert "if: github.event.repository.private == false" in workflow
     assert "persist-credentials: false" in workflow
     for line in re.findall(r"uses: (.*)", workflow):
         assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40} # v[\d.]+", line), line
 
 
-def test_dependabot_covers_pip_and_actions() -> None:
-    text = read(".github/dependabot.yml")
-    assert "package-ecosystem: pip" in text
-    assert "package-ecosystem: github-actions" in text
+def test_dependabot_file_waits_for_public() -> None:
+    assert not (ROOT / ".github" / "dependabot.yml").exists()
