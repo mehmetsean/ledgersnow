@@ -19,7 +19,7 @@ The documentation says `CREATE RESOURCE MONITOR` can only be run by account admi
 
 ## Clustering key: a size note, no speed claim
 
-The documentation describes clustering as useful for tables with a large number of micro-partitions, typically multiple terabytes, and says Automatic Clustering consumes credits ([tables-clustering-keys](https://docs.snowflake.com/en/user-guide/tables-clustering-keys), [tables-auto-reclustering](https://docs.snowflake.com/en/user-guide/tables-auto-reclustering)). The synthetic sets used by the benchmark ([benchmark.md](benchmark.md)) are far below multiple terabytes, so `clustering.sql` is optional and no migration applies it. This repo makes no claim that the key makes a query faster or cheaper. `dialect.py` removes `CLUSTER BY` when it translates a table definition for DuckDB.
+The documentation describes clustering as useful for tables with a large number of micro-partitions, typically multiple terabytes, and says Automatic Clustering consumes credits ([tables-clustering-keys](https://docs.snowflake.com/en/user-guide/tables-clustering-keys), [tables-auto-reclustering](https://docs.snowflake.com/en/user-guide/tables-auto-reclustering), read 2026-11-25). The synthetic sets used by the benchmark ([benchmark.md](benchmark.md)) are far below multiple terabytes, so `clustering.sql` is optional and no migration applies it. This repo makes no claim that the key makes a query faster or cheaper. `dialect.py` removes `CLUSTER BY` when it translates a table definition for DuckDB.
 
 ## Credit rates
 
