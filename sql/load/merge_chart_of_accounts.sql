@@ -12,7 +12,7 @@ USING (
     ) = 1
 ) AS s
 ON t.account_id = s.account_id
-WHEN MATCHED THEN UPDATE SET
+WHEN MATCHED AND s._loaded_at >= t._loaded_at THEN UPDATE SET
     account_name = s.account_name, account_type = s.account_type,
     normal_balance = s.normal_balance, role = s.role,
     _batch_id = s._batch_id, _loaded_at = s._loaded_at

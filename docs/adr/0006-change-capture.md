@@ -18,13 +18,13 @@ New journal lines arrive as files. A corrected line arrives as a second row with
 
 ## Chosen design
 
-Option 2. The stream is append-only. The MERGE source keeps the newest row per `line_id` (newest `_loaded_at`, then largest `_file_name`, then largest `_file_row_number`). The MERGE SQL lives once, in the child task of `V008__task_graph.sql`. `warehouse.merge_core` reads that task body and runs it on DuckDB against a table that holds the pending stream rows with the columns `METADATA$ACTION` and `METADATA$ISUPDATE`. The offset moves in the same transaction, as it does on Snowflake at commit.
+Option 2. The stream is append-only. The MERGE source keeps the newest row per `line_id` (newest `_loaded_at`, then largest `_file_name`, then largest `_file_row_number`). A matched `CORE` row is updated only when the source `_loaded_at` is the same or newer, so a late load with an older clock does not overwrite a newer row. The MERGE SQL lives once, in the child task of `V008__task_graph.sql`. `warehouse.merge_core` reads that task body and runs it on DuckDB against a table that holds the pending stream rows with the columns `METADATA$ACTION` and `METADATA$ISUPDATE`. The offset moves in the same transaction, as it does on Snowflake at commit.
 
 The trial balance is one dynamic table (`TARGET_LAG` 1 minute, `REFRESH_MODE = INCREMENTAL`). Its query ran as a view on DuckDB. A snapshot table is kept in step for the changed periods only, so the benchmark has an incremental path. The snapshot is the fake of the refresh and not a Snowflake object.
 
 ## Complexity
 
-N rows in the batch, T rows in `CORE`, P rows of the trial balance for the changed periods. Stream read: O(N). Dedup: O(N log N) for the window sort. MERGE: O(N) to build the hash table on the source. How much of `CORE` DuckDB reads was not profiled. Trial balance refresh: O(rows of the changed periods). Full rebuild: O(T log T).
+N rows in the batch, T rows in `CORE`, P rows of the trial balance for the changed periods. These bounds are expected from the engine design, not measured. Stream read: O(N). Dedup: O(N log N) for the window sort. MERGE: O(N) to build the hash table on the source. How much of `CORE` DuckDB reads was not profiled. Trial balance refresh: O(rows of the changed periods). Full rebuild: O(T log T).
 
 ## Consequences
 

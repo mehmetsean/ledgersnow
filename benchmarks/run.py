@@ -155,6 +155,12 @@ def median_ms(runs: Sequence[Run]) -> float:
     return statistics.median(r.seconds for r in runs) * 1000
 
 
+def spread(runs: Sequence[Run]) -> str:
+    low = min(r.seconds for r in runs) * 1000
+    high = max(r.seconds for r in runs) * 1000
+    return f"{median_ms(runs):.1f} ({low:.1f} to {high:.1f})"
+
+
 def machine_line() -> str:
     return (
         f"{platform.system()} {platform.release()} {platform.machine()}, "
@@ -163,21 +169,28 @@ def machine_line() -> str:
     )
 
 
+def row_ratios(row: Row) -> tuple[float, float]:
+    read = row.full[0].rows_read / row.incremental[0].rows_read
+    wrote = row.full[0].rows_written / row.incremental[0].rows_written
+    return read, wrote
+
+
 def table(rows: Sequence[Row]) -> str:
     head = (
-        "| size | months | rows in RAW | new batch rows | incremental ms | full ms "
-        "| time ratio | rows read ratio | rows written ratio |\n"
+        "| size | months | rows in RAW | new batch rows "
+        "| incremental ms, median (min to max) | full ms, median (min to max) "
+        "| time ratio of medians | rows read ratio | rows written ratio |\n"
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     )
     lines = []
     for row in rows:
         inc = median_ms(row.incremental)
         full = median_ms(row.full)
-        read = row.full[0].rows_read / row.incremental[0].rows_read
-        wrote = row.full[0].rows_written / row.incremental[0].rows_written
+        read, wrote = row_ratios(row)
         lines.append(
             f"| {row.size} | {row.months} | {row.raw_rows} | {row.batch_rows} "
-            f"| {inc:.1f} | {full:.1f} | {full / inc:.1f} | {read:.1f} | {wrote:.1f} |"
+            f"| {spread(row.incremental)} | {spread(row.full)} "
+            f"| {full / inc:.1f} | {read:.1f} | {wrote:.1f} |"
         )
     return head + "\n".join(lines)
 

@@ -2,7 +2,7 @@ PY := $(shell cat .python-version)
 VENV ?= .venv
 DASHRE := \xe2(\x80[\x90-\x95\xaa-\xae]|\x88\x92|\x81[\xa6-\xa9])
 
-.PHONY: setup lint types dashes sql test check
+.PHONY: setup lint types dashes sql readme test check
 
 setup:
 	uv venv --clear --python $(PY) $(VENV)
@@ -22,7 +22,10 @@ dashes:
 sql:
 	$(VENV)/bin/python -m ledgersnow.sqlcheck sql
 
+readme:
+	$(VENV)/bin/python scripts/reproduce_readme.py --check
+
 test:
 	$(VENV)/bin/pytest
 
-check: lint types dashes sql test
+check: lint types dashes sql readme test

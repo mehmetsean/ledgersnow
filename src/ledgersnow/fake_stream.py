@@ -10,6 +10,10 @@ ACTION = '"METADATA$ACTION"'
 ISUPDATE = '"METADATA$ISUPDATE"'
 
 
+def quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
 class StreamError(ValueError):
     pass
 
@@ -33,6 +37,7 @@ class FakeStream:
         self.source = source
         self.append_only = append_only
         self.key = tuple(key)
+        self._quoted_key = tuple(quote(k) for k in key)
         kind = "append" if append_only else "standard"
         self._state = f"META.stream_{source.replace('.', '_').lower()}_{kind}"
 
@@ -66,7 +71,7 @@ class FakeStream:
 
     def _select(self, conn: Connection) -> str:
         self._ensure(conn)
-        cols = self.columns(conn)
+        cols = [quote(c) for c in self.columns(conn)]
         if self.append_only:
             names = ", ".join(cols)
             return (
@@ -77,10 +82,11 @@ class FakeStream:
         return self._standard_select(cols)
 
     def _standard_select(self, cols: list[str]) -> str:
+        keys = self._quoted_key
         cur = ", ".join(f"c.{c}" for c in cols)
         old = ", ".join(f"o.{c}" for c in cols)
-        on = " AND ".join(f"c.{k} = o.{k}" for k in self.key)
-        first = self.key[0]
+        on = " AND ".join(f"c.{k} = o.{k}" for k in keys)
+        first = keys[0]
         changed = " OR ".join(f"c.{c} IS DISTINCT FROM o.{c}" for c in cols)
         return (
             f"SELECT {cur}, 'INSERT' AS {ACTION}, o.{first} IS NOT NULL AS {ISUPDATE} "

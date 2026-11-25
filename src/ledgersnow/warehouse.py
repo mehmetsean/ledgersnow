@@ -9,13 +9,14 @@ from duckdb import DuckDBPyConnection as Connection
 from ledgersnow.dialect import to_duckdb
 from ledgersnow.fake_copy import FakeStage, copy_into
 from ledgersnow.fake_stream import FakeStream
-from ledgersnow.sqlcheck import ddl_body, split_statements
+from ledgersnow.sqlcheck import ddl_body, normalize, split_statements
 
 SQL_DIR = Path(__file__).resolve().parent.parent.parent / "sql"
 STREAM_TABLE = "RAW.journal_lines_stream"
 DT_NAME = "MART.dt_trial_balance_monthly"
 SNAPSHOT = "MART.trial_balance_snapshot"
 PERIOD_RE = re.compile(r"\d{4}-\d{2}")
+TASK_HEAD = re.compile(r"CREATE (?:OR REPLACE )?TASK (?:IF NOT EXISTS )?(\S+)")
 
 
 class WarehouseError(ValueError):
@@ -58,6 +59,8 @@ def load_batch(conn: Connection, batch: Batch) -> BatchResult:
 
 
 def split_journal_lines(source: Path, out: Path) -> list[Path]:
+    if "'" in str(out):
+        raise WarehouseError("output folder name must not contain a quote")
     out.mkdir(parents=True, exist_ok=True)
     reader = "read_csv(?, header = true, all_varchar = true)"
     conn = duckdb.connect()
@@ -69,10 +72,9 @@ def split_journal_lines(source: Path, out: Path) -> list[Path]:
         if PERIOD_RE.fullmatch(str(period)) is None:
             raise WarehouseError(f"bad period value: {str(period)[:20]!r}")
         target = out / f"journal_lines_{period}.csv"
-        quoted = str(target).replace("'", "''")
         conn.execute(
             f"COPY (SELECT * FROM {reader} WHERE period = ?) "
-            f"TO '{quoted}' (HEADER, FORMAT CSV)",
+            f"TO '{target}' (HEADER, FORMAT CSV)",
             [str(source), period],
         )
         files.append(target)
@@ -83,8 +85,8 @@ def split_journal_lines(source: Path, out: Path) -> list[Path]:
 def _task_sql(name: str) -> str:
     text = (SQL_DIR / "migrations" / "V008__task_graph.sql").read_text("utf-8")
     for statement in split_statements(text):
-        head = statement.split("\n", 1)[0].upper()
-        if head.startswith("CREATE TASK") and name.upper() in head:
+        found = TASK_HEAD.match(normalize(statement))
+        if found and found.group(1) == name.upper():
             body = ddl_body(statement)
             assert body is not None
             return body

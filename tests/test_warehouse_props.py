@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import duckdb
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from synthbiz.generate import Dataset
 
@@ -27,8 +27,17 @@ def chunks(lines: list[Line], cuts: list[int]) -> list[list[Line]]:
     return [lines[a:b] for a, b in zip(bounds, bounds[1:], strict=False)]
 
 
+MOVED: list[Line] = [
+    ("L1", "2025-01", "1000", 5, 0),
+    ("L2", "2025-01", "2000", 0, 5),
+    ("L1", "2025-03", "4000", 7, 0),
+]
+
+
 @LIMITS
 @given(lines=ledgers_strategy, cuts=st.lists(st.integers(min_value=0), max_size=4))
+@example(lines=MOVED, cuts=[2])
+@example(lines=MOVED, cuts=[1, 2])
 def test_incremental_equals_full_and_the_naive_reference(
     lines: list[Line], cuts: list[int]
 ) -> None:
@@ -43,6 +52,21 @@ def test_incremental_equals_full_and_the_naive_reference(
         assert step.trial_balance() == step.view_trial_balance()
         assert full.trial_balance() == naive_trial_balance(lines)
         assert step.view_trial_balance() == naive_trial_balance(lines)
+
+
+def test_two_files_with_a_moved_line_give_the_hand_derived_balance() -> None:
+    first: list[Line] = MOVED[:2]
+    second: list[Line] = MOVED[2:]
+    expected = [
+        ("2025-01", "2000", 0, 5, 1),
+        ("2025-03", "4000", 7, 0, 1),
+    ]
+    with ledger() as env:
+        env.load("a.csv", first)
+        env.load("b.csv", second)
+        assert env.trial_balance() == expected
+        assert env.view_trial_balance() == expected
+        assert naive_trial_balance(first + second) == expected
 
 
 @LIMITS

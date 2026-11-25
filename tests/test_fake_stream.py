@@ -147,3 +147,13 @@ def test_bad_materialize_target_and_missing_source(
         FakeStream("RAW.t", True).materialize(conn, "x y")
     with pytest.raises(StreamError, match="source table not found: RAW.nothing"):
         FakeStream("RAW.nothing", True).read(conn)
+
+
+def test_odd_column_names_are_quoted() -> None:
+    conn = duckdb.connect()
+    conn.execute("CREATE SCHEMA RAW")
+    conn.execute('CREATE TABLE RAW.q ("my col" VARCHAR, "select" INTEGER)')
+    conn.execute("INSERT INTO RAW.q VALUES ('a', 1)")
+    assert FakeStream("RAW.q", True).read(conn) == [Change("INSERT", False, ("a", 1))]
+    stream = FakeStream("RAW.q", False, key=["select"])
+    assert stream.read(conn) == [Change("INSERT", False, ("a", 1))]

@@ -15,7 +15,9 @@ The project is planned not to repeat the dbt models of the sister project ledger
 - Data engineers and analytics engineers who want a compact, checkable Snowflake layout for finance data.
 - Trainers who need a runnable example with known synthetic data, known planted anomalies and an honest list of what was not run.
 
-## Scope (v0.1, built: items 1, 3 and 4 and item 2 except the external stage; the rest is planned)
+## Scope (v0.1)
+
+Built: items 1, 3 and 4, and item 2 except the external stage, the storage integration and the `AUTO_INGEST` pipe. Planned: those three and items 5 to 10.
 
 1. Numbered SQL migrations (`sql/migrations/V001__*.sql` and up) with a runner that records applied versions and checksums in a `meta` table, and refuses a changed file.
 2. Load: internal stage, named file formats (CSV and Parquet), COPY INTO for the synthbiz tables, reload safety, a pipe definition for continuous loading, and an external stage with a storage integration and an `AUTO_INGEST` pipe (written, linted, not run yet).
@@ -104,7 +106,7 @@ Choices:
 
 ## What the DuckDB fake can and cannot run
 
-Pinned in pyproject (read from PyPI on 2026-11-25): duckdb 2.0.1, MIT; sqlglot 30.35.0, MIT. The "Local status" column below is the planned status. [fake-limits.md](fake-limits.md) says which rows are built.
+Pinned in pyproject (read from PyPI on 2026-11-25): duckdb 2.0.1, MIT; sqlglot 30.35.0, MIT. The "Local status" column says what ran locally where a row is marked built, and what is planned otherwise. [fake-limits.md](fake-limits.md) says which rows are built.
 
 | Feature | Local status | How it is tested instead |
 | --- | --- | --- |
@@ -132,7 +134,7 @@ A free emulator: LocalStack publishes a Snowflake emulator image. As read on 202
 
 ## Modules and typed public APIs (src/ledgersnow/)
 
-Built: `schema.py`, `migrate.py`, `dialect.py`, `sqlcheck.py`, `fake_copy.py`, `fake_stream.py` and `warehouse.py`. Every other module below is planned and not built. Public functions are planned to be fully typed. `mypy --strict` runs on `src/` and `tests/` together.
+Built: `schema.py`, `migrate.py`, `dialect.py`, `sqlcheck.py`, `fake_copy.py`, `fake_stream.py` and `warehouse.py`. Every other module below is planned and not built. Public functions are planned to be fully typed. `mypy --strict` runs on `src/`, `tests/` and `benchmarks/` together.
 
 - `schema.py`: `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[str, ...], primary_key: tuple[str, ...])`; `TABLES: Mapping[str, TableSpec]` read from synthbiz; `def columns(table: str) -> list[str]`.
 - `migrate.py`: `class MigrationError(ValueError)`; `@dataclass(frozen=True) class Migration(version: int, name: str, sql: str, checksum: str)`; `def load_migrations(folder: Path) -> list[Migration]` (gaps, duplicates and bad names raise); `def apply(conn: Connection, migrations: Sequence[Migration]) -> list[int]` (applies only new versions, raises if an applied checksum changed).
@@ -149,7 +151,7 @@ Built: `schema.py`, `migrate.py`, `dialect.py`, `sqlcheck.py`, `fake_copy.py`, `
 
 ## Algorithm complexity
 
-Planned design: N rows in a batch, T total rows in `CORE`, F staged files, R roles, G grants, S statements, K key values. COPY model: O(H) to read the load history of one table (H rows inside the 64 day window), O(F log F) to list the staged files, plus O(N) to read the matched files. MERGE on the key: O(N) with a hash join on `line_id`, memory O(K) in the fake. Full rebuild: O(T). Incremental merge: O(N), the point of the benchmark. Trial balance: one hash aggregate by (period, account_id), O(T) full or O(N) for the affected periods. Migration runner: O(M) for M files, one hash each. Grant check: O(G) building a role graph, O(R + G) reachability for inherited privileges. Task graph check: O(S + edges) by topological sort. Statement splitter: one pass, O(characters).
+Built parts: the COPY model, the MERGE, the trial balance, the migration runner, the task graph check and the statement splitter. Planned parts: the grant check. N rows in a batch, T total rows in `CORE`, F staged files, R roles, G grants, S statements, K key values. COPY model: O(H) to read the load history of one table (H rows inside the 64 day window), O(F log F) to list the staged files, plus O(N) to read the matched files. MERGE on the key: O(N) with a hash join on `line_id`, memory O(K) in the fake. Full rebuild: O(T). Incremental merge: O(N), the point of the benchmark. Trial balance: one hash aggregate by (period, account_id), O(T) full or O(N) for the affected periods. Migration runner: O(M) for M files, one hash each. Grant check: O(G) building a role graph, O(R + G) reachability for inherited privileges. Task graph check: O(S + edges) by topological sort. Statement splitter: one pass, O(characters).
 
 ## Tests
 
@@ -255,7 +257,7 @@ See docs/adr. Options and sources for each choice are in the Design section abov
 - Some features may need a higher Snowflake edition than the account has. The proof script records that as a result and does not hide it.
 - The dynamic table may not support incremental refresh for this query. This is unknown until the proof run.
 - Clustering, time travel and clone are shown on tiny data and say nothing about speed or cost at scale.
-- Benchmark numbers are DuckDB on one machine and say nothing about Snowflake credits. At 12 months the time gain is small, because fixed costs (a transaction, the stream table) dominate.
+- Benchmark numbers are DuckDB on one machine and say nothing about Snowflake credits. At 12 months the time gain is small, probably because fixed costs (a transaction, the stream table) dominate (not profiled).
 - The COPY model skips a file whose name and checksum were loaded before, so putting back older content under the same name is skipped, and `CORE` keeps the newer rows. Snowflake may behave differently. A test records this.
 - The append-only stream model keeps a DuckDB `rowid` offset and assumes the source only gets inserts, as `RAW` does with COPY.
 - Streams and tasks have timing behavior (schedule jitter, stream staleness) that no local test covers.

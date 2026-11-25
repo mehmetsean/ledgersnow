@@ -47,18 +47,20 @@ class Ledger:
         *,
         merge: bool = True,
         force: bool = False,
+        at: int | None = None,
     ) -> int:
         source = self.folder / "src" / name
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(lines_csv(lines), encoding="utf-8")
         self.ticks += 1
+        minutes = self.ticks if at is None else at
         batch = Batch(
             "journal_lines",
             source,
             name,
             name,
             self.stage,
-            T0 + timedelta(minutes=self.ticks),
+            T0 + timedelta(minutes=minutes),
             force,
         )
         load_batch(self.conn, batch)

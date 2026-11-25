@@ -23,7 +23,7 @@ AS
         ) = 1
     ) AS s
     ON t.line_id = s.line_id
-    WHEN MATCHED THEN UPDATE SET
+    WHEN MATCHED AND s._loaded_at >= t._loaded_at THEN UPDATE SET
         je_id = s.je_id, line_no = s.line_no, posting_date = s.posting_date,
         period = s.period, account_id = s.account_id,
         debit_cents = s.debit_cents, credit_cents = s.credit_cents,

@@ -28,6 +28,7 @@ jobs:
       - run: make types
       - run: make dashes
       - run: make sql
+      - run: make readme
       - run: make test
 
   ci:

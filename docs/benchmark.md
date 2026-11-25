@@ -15,19 +15,20 @@ Commands, from the repo folder after `make setup`:
 
 The second command checks equality only and prints no timings. It runs inside the test suite too.
 
-| size | months | rows in RAW | new batch rows | incremental ms | full ms | time ratio | rows read ratio | rows written ratio |
+| size | months | rows in RAW | new batch rows | incremental ms, median (min to max) | full ms, median (min to max) | time ratio of medians | rows read ratio | rows written ratio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| small | 12 | 1440 | 126 | 18.4 | 22.6 | 1.2 | 11.4 | 11.5 |
-| small | 36 | 4412 | 118 | 20.3 | 33.8 | 1.7 | 37.4 | 37.2 |
-| medium | 12 | 3618 | 338 | 19.5 | 23.8 | 1.2 | 10.7 | 10.7 |
-| medium | 36 | 11158 | 308 | 18.7 | 47.9 | 2.6 | 36.2 | 36.2 |
-| large | 12 | 9932 | 886 | 20.6 | 41.4 | 2.0 | 11.2 | 11.2 |
-| large | 36 | 30748 | 852 | 24.6 | 191.5 | 7.8 | 36.1 | 36.1 |
+| small | 12 | 1440 | 126 | 21.8 (18.2 to 26.9) | 25.5 (22.7 to 31.0) | 1.2 | 11.4 | 11.5 |
+| small | 36 | 4412 | 118 | 24.6 (21.5 to 26.0) | 33.7 (31.7 to 36.2) | 1.4 | 37.4 | 37.2 |
+| medium | 12 | 3618 | 338 | 33.0 (24.0 to 54.8) | 33.9 (29.1 to 150.5) | 1.0 | 10.7 | 10.7 |
+| medium | 36 | 11158 | 308 | 24.3 (19.8 to 38.8) | 54.0 (45.3 to 61.5) | 2.2 | 36.2 | 36.2 |
+| large | 12 | 9932 | 886 | 27.9 (23.7 to 33.6) | 48.5 (45.0 to 67.0) | 1.7 | 11.2 | 11.2 |
+| large | 36 | 30748 | 852 | 29.6 (29.4 to 36.7) | 97.2 (85.2 to 113.5) | 3.3 | 36.1 | 36.1 |
 
 Reading the table:
 
-- The headline is the time ratio for medium, 12 months: 1.2 (DuckDB, this machine). The row ratio next to it is 10.7.
-- The row ratios follow the data size: the new batch is one month, so the rows read fall by about the number of months. The time ratio is far smaller at 12 months, because a fixed cost (a transaction, a stream table, a view) takes most of the 20 ms. The gap grows with the data, to 7.8 for the large 36 month set.
-- Rows read and written are counted from the tables after each run, not read from an engine counter. Rows written are the merged rows plus the trial balance rows of the changed periods.
-- The incremental time grows a little with the data (18 to 25 ms from the smallest to the largest set), which fits a MERGE that still reads part of `CORE`. This was not profiled. The row ratios are a statement about the logic, and the time ratio is the measured result.
-- Timings vary from run to run. Run the command to get your own numbers; the equality check is the part that must always pass.
+- The row ratios are the deterministic result and the headline: for medium with 12 months the full rebuild had 10.7 times as many input rows as the incremental merge. Rows are derived from table sizes (rows in the new batch against rows in `RAW`, and merged rows plus trial balance rows of the changed periods), not read from an engine counter. `scripts/reproduce_readme.py --check` recomputes these columns and fails if this table or the README differs. It runs in `make check`.
+- Timings are not deterministic. The medians above come from one session on a machine that was also doing other work, and two runs of the same command gave medians that differed by more than the ratio shown for the small sets. Read the time ratio as a rough range: between 1.0 and 3.3 across the six sets, larger for the larger sets in the table. Do not quote one value.
+- At 12 months the two paths take about the same time, probably because a fixed cost (a transaction, a stream table, a view) takes most of the 20 to 30 ms. This was not profiled.
+- The incremental time grows a little with the data, which fits a MERGE that still reads part of `CORE`. This was not profiled either.
+- The equality check compares the incremental result with the full rebuild, and both use the same merge code. It shows the two paths agree, not that the merge is right. The independent evidence of correctness is the property test and the differential test against the pure Python `naive_trial_balance` in `tests/test_warehouse_props.py`, and the hand-derived cases in `tests/test_warehouse.py`.
+- For the large sets, give the script a work folder on external storage, for example `--workdir "$TZ_SCRATCH/tmp"`, so the prepared database files stay off the internal disk.

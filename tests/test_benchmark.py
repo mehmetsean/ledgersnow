@@ -19,6 +19,7 @@ def load_script() -> ModuleType:
     return module
 
 
+@pytest.mark.slow
 def test_quick_mode_checks_equality_and_prints_no_timings() -> None:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--quick"],
@@ -40,7 +41,8 @@ def test_table_ratios_from_known_runs() -> None:
     assert bench.median_ms(inc) == pytest.approx(15.0)
     assert bench.median_ms(full) == pytest.approx(80.0)
     assert bench.table([row]).splitlines()[-1] == (
-        "| small | 12 | 1000 | 100 | 15.0 | 80.0 | 5.3 | 10.0 | 10.0 |"
+        "| small | 12 | 1000 | 100 | 15.0 (10.0 to 20.0) | 80.0 (70.0 to 90.0) "
+        "| 5.3 | 10.0 | 10.0 |"
     )
 
 

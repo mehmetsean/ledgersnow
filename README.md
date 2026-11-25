@@ -17,7 +17,7 @@ Not affiliated with Snowflake Inc.
 1. Install: `make setup`
 2. Run all checks: `make check`
 
-`make check` runs ruff, `mypy --strict` on `src` and `tests`, a check for dash characters, the SQL text check on every file under `sql/`, and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The test run generates a small synthbiz dataset, writes it as CSV and as Parquet (the Parquet files need pyarrow, a dev dependency), and compares the column names of both with `src/ledgersnow/schema.py`. It also loads every table through the COPY model and compares the row counts with the generated data.
+`make check` runs ruff, `mypy --strict` on `src`, `tests` and `benchmarks`, a check for dash characters, the SQL text check on every file under `sql/`, `scripts/reproduce_readme.py --check` (it recomputes the row ratios and the migration list that this README and docs/benchmark.md show), and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The test run generates a small synthbiz dataset, writes it as CSV and as Parquet (the Parquet files need pyarrow, a dev dependency), and compares the column names of both with `src/ledgersnow/schema.py`. It also loads every table through the COPY model and compares the row counts with the generated data.
 
 The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 
@@ -33,7 +33,7 @@ To run the benchmark (DuckDB on this machine, not Snowflake):
 .venv/bin/python benchmarks/run.py --sizes medium --months 12
 ```
 
-It compares both final tables first and prints the timings only if they match. On the machine in [docs/benchmark.md](docs/benchmark.md) the full rebuild took 1.2 times as long as the incremental merge for the medium set with 12 months (DuckDB, this machine), and read 10.7 times as many rows. The time gain is small at this size and grows with the data (7.8 times for the large set with 36 months). Your numbers differ by machine.
+It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run: in [docs/benchmark.md](docs/benchmark.md) the full rebuild took between 1.0 and 3.3 times as long as the incremental path across six sets, and the ratio was larger for the larger sets. Treat the time ratio as a rough range.
 
 ## Limits
 

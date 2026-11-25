@@ -383,9 +383,37 @@ def test_reverting_a_file_to_older_content_is_skipped_by_the_model(
     assert env.core() == [("L1", "2025-01", "1000", 200, 0)]
 
 
-def test_unknown_task_name_is_a_clean_error() -> None:
-    with pytest.raises(WarehouseError, match="task not found: CORE.nope"):
-        warehouse._task_sql("CORE.nope")
+@pytest.mark.parametrize(
+    "name", ["CORE.nope", "CORE.task_merge", "task_merge_journal_lines", "CORE.task_"]
+)
+def test_unknown_or_partial_task_name_is_a_clean_error(name: str) -> None:
+    with pytest.raises(WarehouseError, match="task not found"):
+        warehouse._task_sql(name)
+
+
+def test_task_name_match_is_exact_and_ignores_case() -> None:
+    body = warehouse._task_sql("core.TASK_MERGE_JOURNAL_LINES")
+    assert body.startswith("MERGE INTO CORE.journal_lines")
+
+
+def test_split_refuses_a_quote_in_the_output_folder(tmp_path: Path) -> None:
+    source = tmp_path / "in.csv"
+    source.write_text("line_id,period\nL1,2025-01\n", encoding="utf-8")
+    with pytest.raises(WarehouseError, match="must not contain a quote"):
+        split_journal_lines(source, tmp_path / "it's")
+
+
+def test_an_older_load_does_not_overwrite_a_newer_core_row(env: Ledger) -> None:
+    env.load("new.csv", [("L1", "2025-01", "1000", 200, 0)], at=60)
+    env.load("old.csv", [("L1", "2025-01", "1000", 100, 0)], at=10)
+    assert env.core() == [("L1", "2025-01", "1000", 200, 0)]
+    assert env.trial_balance() == [("2025-01", "1000", 200, 0, 1)]
+
+
+def test_a_load_with_the_same_time_still_updates(env: Ledger) -> None:
+    env.load("a.csv", [("L1", "2025-01", "1000", 100, 0)], at=5)
+    env.load("b.csv", [("L1", "2025-01", "1000", 150, 0)], at=5)
+    assert env.core() == [("L1", "2025-01", "1000", 150, 0)]
 
 
 def test_failed_mart_refresh_keeps_the_changed_periods(env: Ledger) -> None:
