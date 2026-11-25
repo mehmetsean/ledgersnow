@@ -133,7 +133,7 @@ def test_readme_command_prints_all_versions() -> None:
         text=True,
         check=True,
     )
-    assert result.stdout == "[1, 2, 3, 4, 5, 6, 7, 8]\n"
+    assert result.stdout == "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n"
 
 
 def test_migrations_apply_as_the_readme_says() -> None:
@@ -147,6 +147,8 @@ def test_migrations_apply_as_the_readme_says() -> None:
         6,
         7,
         8,
+        9,
+        10,
     ]
 
 

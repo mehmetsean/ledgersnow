@@ -8,6 +8,9 @@ NAMES = [
     "pytest-xdist",
     "hypothesis",
     "pyarrow",
+    "snowflake-snowpark-python",
+    "pandas",
+    "numpy",
     "ruff",
     "mypy",
 ]
