@@ -2,7 +2,7 @@
 
 Nothing in this repo has run on Snowflake. Each row below says what kind of check is planned or built for a feature. The labels are: "ran locally" (code ran on this machine, on DuckDB for SQL that DuckDB can run), "checked as text" (a parser or a rule read the SQL and nothing executed it) and "written, linted, not run yet" (no local tool can run it).
 
-The column "Built" says whether the row exists in the code today. Only the first and the SQL text rows are built so far. Every other row is planned, and the wording of its local status is a plan.
+The column "Built" says whether the row exists in the code today. Only the first row and the clustering row (rewrite only) are built. Every other row is planned, and the wording of its local status is a plan.
 
 | Feature | Built | Local status | How it is tested instead |
 | --- | --- | --- | --- |

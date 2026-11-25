@@ -96,6 +96,10 @@ def apply(conn: Connection, migrations: Sequence[Migration]) -> list[int]:
     _ensure_meta(conn)
     rows = conn.execute("SELECT version, checksum FROM META.migrations").fetchall()
     applied = {int(v): str(c) for v, c in rows}
+    for version in sorted(set(applied) - set(versions)):
+        raise MigrationError(
+            f"applied migration V{version:03d} is missing from the folder"
+        )
     for m in migrations:
         if m.version in applied and applied[m.version] != m.checksum:
             raise MigrationError(
@@ -128,3 +132,6 @@ def _run_one(conn: Connection, m: Migration) -> None:
         raise MigrationError(
             f"migration V{m.version:03d} failed: {_show(first)}"
         ) from err
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise

@@ -149,7 +149,7 @@ def test_no_future_tense_in_public_docs() -> None:
 
 def test_spec_status_line_names_the_built_step() -> None:
     first = read("docs/spec.md").splitlines()[2]
-    assert first.startswith("Status: build order step 1 is built")
+    assert first.startswith("Status: the scaffold, schema, migration runner")
     assert "Nothing has run on Snowflake." in first
 
 

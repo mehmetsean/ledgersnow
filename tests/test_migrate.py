@@ -123,7 +123,7 @@ def test_six_digit_version_is_a_gap_not_a_bad_name(tmp_path: Path) -> None:
 
 
 def test_bad_name_message_is_escaped_and_cut(tmp_path: Path) -> None:
-    name = "x‮\n" + "y" * 200 + ".sql"
+    name = "x\u202e\n" + "y" * 200 + ".sql"
     put(tmp_path, name)
     with pytest.raises(MigrationError) as info:
         load_migrations(tmp_path)
@@ -335,3 +335,32 @@ def test_any_creation_order_loads_sorted(order: list[int], count: int) -> None:
             message = f"migration version gap: expected {expected}"
             with pytest.raises(MigrationError, match=re.escape(message)):
                 load_migrations(folder)
+
+
+def test_applied_version_missing_from_folder_raises() -> None:
+    conn = duckdb.connect()
+    apply(conn, [mig(1, "SELECT 1"), mig(2, "SELECT 2")])
+    with pytest.raises(MigrationError, match=re.escape("V002 is missing")):
+        apply(conn, [mig(1, "SELECT 1")])
+
+
+def test_non_database_error_rolls_back_and_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = duckdb.connect()
+    calls: list[str] = []
+
+    def boom(statement: str) -> str | None:
+        calls.append(statement)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return statement
+
+    monkeypatch.setattr("ledgersnow.migrate.to_duckdb", boom)
+    with pytest.raises(KeyboardInterrupt):
+        apply(conn, [mig(1, "CREATE TABLE t (a INTEGER); SELECT 1;")])
+    monkeypatch.undo()
+    assert conn.execute("SELECT count(*) FROM META.migrations").fetchone() == (0,)
+    with pytest.raises(duckdb.CatalogException):
+        conn.execute("SELECT * FROM t")
+    assert apply(conn, [mig(1, "CREATE TABLE t (a INTEGER)")]) == [1]

@@ -1,6 +1,6 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built today: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, and two migrations (schemas with RAW landing tables, and CORE tables). Stages, COPY INTO, streams, tasks, the dynamic table, Snowpark code, policies, roles, the release script, the benchmark, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
+Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, and two migrations (schemas with RAW landing tables, and CORE tables). Stages, COPY INTO, streams, tasks, the dynamic table, Snowpark code, policies, roles, the release script, the benchmark, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
 
 Each feature is planned to carry one of three labels:
 
@@ -17,7 +17,7 @@ Not affiliated with Snowflake Inc.
 1. Install: `make setup`
 2. Run all checks: `make check`
 
-`make check` runs ruff, `mypy --strict` on `src` and `tests`, a check for dash characters, the SQL text check on every file under `sql/`, and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The test run generates a small synthbiz dataset and compares its CSV header rows with the names in `src/ledgersnow/schema.py`.
+`make check` runs ruff, `mypy --strict` on `src` and `tests`, a check for dash characters, the SQL text check on every file under `sql/`, and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The test run generates a small synthbiz dataset and compares its CSV header rows with the names in `src/ledgersnow/schema.py`.
 
 The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 
@@ -31,6 +31,7 @@ It prints `[1, 2]`.
 
 - DuckDB is not Snowflake. Types, functions, NULL and collation edge cases and identifier case rules can differ. The translation list covers only what the migrations use.
 - A passing text check means a parser or a regex rule found no problem. It does not mean Snowflake accepts the statement.
+- The rewrites drop `PRIMARY KEY` clauses, so DuckDB does not enforce those keys, as Snowflake does not. A duplicate key is not caught by the local tables.
 - The migration runner works on DuckDB only. A runner for a real account is planned and not built.
 - The Parquet column names are not compared with the schema yet. Only the CSV header rows are.
 - The statement splitter handles single quotes with doubled or backslash escapes, double quotes, `$$` bodies and comments. A file that ends inside an open quote, `$$` body or comment gets a finding.

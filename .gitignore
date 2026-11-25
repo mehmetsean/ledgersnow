@@ -8,7 +8,6 @@ __pycache__/
 spark-warehouse/
 metastore_db/
 derby.log
-/out/
 /data/
 /out/
 .hypothesis/

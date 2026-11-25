@@ -1,5 +1,7 @@
 import duckdb
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from ledgersnow.dialect import SKIPPED, to_duckdb
 
@@ -104,3 +106,29 @@ def test_primary_key_is_not_enforced_after_rewrite() -> None:
     conn.execute("INSERT INTO t VALUES ('x', 1)")
     rows = conn.execute("SELECT count(*), sum(n::HUGEINT) FROM t").fetchone()
     assert rows == (2, 9000000000000000001)
+
+
+@given(st.text(alphabet="xyz01 ,_", max_size=40))
+def test_statement_without_keywords_is_unchanged(body: str) -> None:
+    statement = "SELECT " + body
+    assert to_duckdb(statement) == statement.strip()
+
+
+@given(
+    st.lists(
+        st.sampled_from(
+            [
+                "NUMBER(10,0)",
+                "NUMBER(10,2)",
+                "TIMESTAMP_NTZ(9)",
+                ", PRIMARY KEY (a)",
+                "CLUSTER BY (a)",
+                "x",
+            ]
+        ),
+        max_size=6,
+    )
+)
+def test_quoted_text_is_never_changed(parts: list[str]) -> None:
+    quoted = "'" + " ".join(parts) + "'"
+    assert to_duckdb("SELECT " + quoted) == "SELECT " + quoted
