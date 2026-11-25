@@ -39,4 +39,4 @@ Every function does a fixed number of regex matches on short strings, O(n) in th
 - The clone statement copies the database as a whole. Whether the clone contains everything a release needs (stages, tasks that stay suspended, streams) was not run, and the documentation read for this repo lists limits that this code does not model.
 - The clustering file is optional and not applied by any migration. This repo makes no claim about speed or cost from it.
 - Credit rates are for Gen1 standard warehouses and were read on one date.
-- `UNDROP` is not built. The proof script is planned to try it.
+- `release.py` has no `UNDROP`. The proof script runs `DROP TABLE` and `UNDROP TABLE` on a demo table. It was never run.

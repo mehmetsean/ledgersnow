@@ -10,6 +10,6 @@ Check the pin: `tests/test_docs.py` compares the commit in this file with pyproj
 
 Table and column names come from `synthbiz.schema` at the pinned commit (`src/ledgersnow/schema.py`). `tests/test_schema.py` compares them with the header row of the CSV files that synthbiz writes, and `tests/test_sql_files.py` compares them with the columns of the landing and core tables created by the migrations. The Parquet column names are compared the same way, and `fake_copy.py` refuses a CSV or Parquet file whose columns differ from them.
 
-No real ledger, bank or company data is used or stored. Any example file is planned to carry the same all rights reserved notice as the code.
+No real ledger, bank or company data is used or stored. The demo reports and the proof evidence carry the same all rights reserved notice as the code. The demo and the proof script generate the same synthbiz data (seed 42, three months) in a temporary folder at run time and keep none of it in the repo. The proof evidence folder is ignored by git.
 
 Money columns are integer cents. Check, in a synthbiz checkout: `git show 5ce1ee1e0b555e52c168f271303bb99308a3eaa7:src/synthbiz/schema.py | grep -n _cents`. The landing and core tables use `NUMBER(18,0)` for them, and `tests/test_sql_files.py` compares each column type with the synthbiz type.

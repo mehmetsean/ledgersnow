@@ -31,4 +31,4 @@ N rows in the batch, T rows in `CORE`, P rows of the trial balance for the chang
 - The benchmark ([benchmark.md](../benchmark.md)) measures the DuckDB fake. It says nothing about Snowflake credits or latency.
 - A correction can move a line to another period, so `merge_core` records the old and the new period of every merged line as changed.
 - Putting back older content under a file name is skipped by the COPY model, so it never reaches the stream.
-- The dynamic table may not support incremental refresh on Snowflake. This stays unproven until the proof script runs.
+- The dynamic table may not support incremental refresh on Snowflake. This stays unproven until the proof script runs against an account. The script retries with `AUTO` and records both results.

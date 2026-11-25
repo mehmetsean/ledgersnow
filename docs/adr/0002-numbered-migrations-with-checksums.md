@@ -10,4 +10,4 @@ Decision: numbered files. `load_migrations` refuses a gap, a duplicate version, 
 
 Naming: the `V001__name.sql` pattern (a `V`, a version, two underscores, a description) follows the versioned file names shown in the schemachange README (https://github.com/Snowflake-Labs/schemachange, read 2026-11-25, example `V1.0.0__initial_setup.sql`). This runner is its own code and does not use schemachange tables.
 
-Consequence: to change an applied object, add a new numbered file. The runner works on DuckDB only. A runner for a real Snowflake account is planned for the proof script and is not built.
+Consequence: to change an applied object, add a new numbered file. The runner works on DuckDB only. The proof script runs the migration files as text on an account, without this runner and without the checksum table. It was never run.
