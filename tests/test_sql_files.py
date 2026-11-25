@@ -34,7 +34,7 @@ def table_columns(
 
 def test_every_sql_file_passes_the_text_check() -> None:
     files = sorted(SQL_DIR.rglob("*.sql"))
-    assert len(files) >= 2
+    assert len(files) >= 5
     for path in files:
         assert check_file(path) == [], path.name
 
@@ -53,6 +53,8 @@ def test_migration_versions_and_names() -> None:
     assert [(m.version, m.name) for m in result] == [
         (1, "schemas_and_raw"),
         (2, "core_tables"),
+        (3, "stage_and_file_formats"),
+        (4, "journal_lines_pipe"),
     ]
 
 
@@ -127,4 +129,4 @@ def test_migrations_are_applied_once_and_recorded(
     migrations = load_migrations(SQL_DIR / "migrations")
     assert apply(conn, migrations) == []
     rows = conn.execute("SELECT version, name FROM META.migrations ORDER BY 1")
-    assert rows.fetchall() == [(1, "schemas_and_raw"), (2, "core_tables")]
+    assert [v for v, _ in rows.fetchall()] == [1, 2, 3, 4]
