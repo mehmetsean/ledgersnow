@@ -120,7 +120,7 @@ def test_make_targets_named_in_readme_exist() -> None:
         assert re.search(rf"^{target}:", makefile, re.MULTILINE), target
 
 
-def test_readme_command_prints_both_versions() -> None:
+def test_readme_command_prints_all_versions() -> None:
     text = read("README.md")
     match = re.search(r"```\n(\.venv/bin/python -c \".*\")\n```", text)
     assert match is not None
@@ -133,12 +133,21 @@ def test_readme_command_prints_both_versions() -> None:
         text=True,
         check=True,
     )
-    assert result.stdout == "[1, 2, 3, 4]\n"
+    assert result.stdout == "[1, 2, 3, 4, 5, 6, 7, 8]\n"
 
 
 def test_migrations_apply_as_the_readme_says() -> None:
     conn = duckdb.connect()
-    assert apply(conn, load_migrations(ROOT / "sql" / "migrations")) == [1, 2, 3, 4]
+    assert apply(conn, load_migrations(ROOT / "sql" / "migrations")) == [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+    ]
 
 
 def test_no_future_tense_in_public_docs() -> None:

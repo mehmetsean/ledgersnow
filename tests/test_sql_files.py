@@ -55,6 +55,10 @@ def test_migration_versions_and_names() -> None:
         (2, "core_tables"),
         (3, "stage_and_file_formats"),
         (4, "journal_lines_pipe"),
+        (5, "streams"),
+        (6, "star_schema"),
+        (7, "dynamic_table"),
+        (8, "task_graph"),
     ]
 
 
@@ -129,4 +133,60 @@ def test_migrations_are_applied_once_and_recorded(
     migrations = load_migrations(SQL_DIR / "migrations")
     assert apply(conn, migrations) == []
     rows = conn.execute("SELECT version, name FROM META.migrations ORDER BY 1")
-    assert [v for v, _ in rows.fetchall()] == [1, 2, 3, 4]
+    assert [v for v, _ in rows.fetchall()] == [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+def test_stream_ddl_names_and_kinds() -> None:
+    text = (SQL_DIR / "migrations" / "V005__streams.sql").read_text(encoding="utf-8")
+    statements = [s.upper() for s in split_statements(text)]
+    assert len(statements) == 2
+    assert (
+        "RAW.JOURNAL_LINES_STREAM ON TABLE RAW.JOURNAL_LINES APPEND_ONLY = TRUE"
+        in " ".join(statements[0].split())
+    )
+    assert "APPEND_ONLY" not in statements[1]
+    assert "ON TABLE CORE.JOURNAL_LINES" in " ".join(statements[1].split())
+
+
+def test_task_graph_file_has_root_with_stream_check_and_one_child() -> None:
+    text = (SQL_DIR / "migrations" / "V008__task_graph.sql").read_text(encoding="utf-8")
+    creates = [s for s in split_statements(text) if "CREATE TASK" in s]
+    assert len(creates) == 2
+    root = " ".join(creates[0].split())
+    assert "SCHEDULE = '1 MINUTE'" in root
+    assert "WHEN SYSTEM$STREAM_HAS_DATA('RAW.JOURNAL_LINES_STREAM')" in root
+    assert "AFTER CORE.task_ledger_root" in " ".join(creates[1].split())
+    assert "SCHEDULE" not in creates[1]
+
+
+def test_merge_uses_the_dedup_rule_from_the_spec() -> None:
+    rule = (
+        "QUALIFY ROW_NUMBER() OVER ( PARTITION BY line_id "
+        "ORDER BY _loaded_at DESC, _file_name DESC, _file_row_number DESC ) = 1"
+    )
+    text = (SQL_DIR / "migrations" / "V008__task_graph.sql").read_text(encoding="utf-8")
+    assert rule in " ".join(text.split())
+    spec = (ROOT / "docs" / "spec.md").read_text(encoding="utf-8")
+    assert rule.replace("( ", "(").replace(" )", ")") in " ".join(spec.split())
+
+
+def test_dynamic_table_ddl_clauses() -> None:
+    text = (SQL_DIR / "migrations" / "V007__dynamic_table.sql").read_text(
+        encoding="utf-8"
+    )
+    flat = " ".join(text.split())
+    assert "TARGET_LAG = '1 minute'" in flat
+    assert "REFRESH_MODE = INCREMENTAL" in flat
+    assert "FROM CORE.journal_lines GROUP BY period, account_id" in flat
+
+
+def test_merge_files_name_every_core_column() -> None:
+    task = (SQL_DIR / "migrations" / "V008__task_graph.sql").read_text(encoding="utf-8")
+    accounts = (SQL_DIR / "load" / "merge_chart_of_accounts.sql").read_text(
+        encoding="utf-8"
+    )
+    for table, text in [("journal_lines", task), ("chart_of_accounts", accounts)]:
+        for column in TABLES[table].columns:
+            assert f"s.{column}" in text
+            if column not in TABLES[table].primary_key:
+                assert f"{column} = s.{column}" in text
