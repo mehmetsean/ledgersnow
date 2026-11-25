@@ -2,18 +2,18 @@
 
 Nothing in this repo has run on Snowflake. Each row below says what kind of check is planned or built for a feature. The labels are: "ran locally" (code ran on this machine, on DuckDB for SQL that DuckDB can run), "checked as text" (a parser or a rule read the SQL and nothing executed it) and "written, linted, not run yet" (no local tool can run it).
 
-The column "Built" says whether the row exists in the code today. Built rows: the first row, the clustering row (rewrite only), the stages, file formats and COPY INTO row, and the pipe row. Every other row is planned, and the wording of its local status is a plan.
+The column "Built" says whether the row exists in the code today. Built rows: the first row, the window functions row, MERGE, the clustering row (rewrite only), the stages, file formats and COPY INTO row, the pipe row, streams (as a model), tasks (text checks only) and dynamic tables (query body and a snapshot model). Every other row is planned, and the wording of its local status is a plan.
 
 | Feature | Built | Local status | How it is tested instead |
 | --- | --- | --- | --- |
 | Schemas, tables with Snowflake types | yes | Ran locally on DuckDB after translation (`dialect.py`) | Column names and types compared with synthbiz, see `tests/test_sql_files.py` |
-| Window functions, QUALIFY, aggregates, views | no | Planned to run locally on DuckDB after translation | Result checks against hand-derived values |
-| MERGE | no | Planned to run locally (DuckDB supports MERGE INTO) | Result checks; dialect differences listed in `dialect.py` |
+| Window functions, QUALIFY, aggregates, views | yes | Ran locally on DuckDB: the dedup `QUALIFY`, the trial balance aggregate and the star schema views | Result checks against hand-derived values, a naive Python reference on random ledgers |
+| MERGE | yes | Ran locally: the task body of `V008__task_graph.sql` runs on DuckDB as written. The `PRIMARY KEY` is not enforced, as on Snowflake | Result checks with hand-derived `CORE` states, one case per dedup tie-break |
 | Stages, file formats, COPY INTO | yes | Ran locally as a model (`fake_copy.py`): DuckDB reads the files and the code applies the load-metadata rule below, with an injected clock. The `CREATE STAGE`, `CREATE FILE FORMAT` and `COPY INTO` statements themselves are checked as text only | Unit and property tests of the model, a run on synthbiz CSV and Parquet output; the SQL text is checked. The model is our reading of the docs, not Snowflake |
 | Pipes | yes | Not run | SQL text checked (`sql/migrations/V004__journal_lines_pipe.sql`); written, linted, not run yet |
-| Streams (append-only on `RAW`, standard on `CORE`) | no | Not run. A small Python model of the documented rules is planned | SQL text checked; model tests are labeled as a model |
-| Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | no | Not run | A structural check of the DDL; "written, linted, not run yet" |
-| Dynamic tables | no | The query body is planned to run as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior are not run | DDL checked for required clauses and a lag of at least 60 seconds |
+| Streams (append-only on `RAW`, standard on `CORE`) | yes | Not run. A small Python model of the documented rules runs on DuckDB (`fake_stream.py`) | SQL text checked (`V005__streams.sql`); model tests are labeled as a model |
+| Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | yes | Not run. The MERGE in the child task body runs on DuckDB through `merge_core` | A structural check of the DDL (see below); "written, linted, not run yet" |
+| Dynamic tables | yes | The query body ran as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior are not run | DDL checked for required clauses and a lag of at least 60 seconds; a snapshot table kept in step by period is compared with the view |
 | Masking and row access policies | no | Policy bodies are planned to run on DuckDB as macros with a settable session role. Attaching and enforcement are not run | Body logic tests; ALTER statements checked as text |
 | Roles and grants | no | Not run | A grant model built from the SQL files is planned to be checked for least privilege rules |
 | Resource monitor, warehouse settings | no | Not run | Text checks; "written, linted, not run yet" |
@@ -44,7 +44,28 @@ The column "Built" says whether the row exists in the code today. Built rows: th
 
 Not modeled: compression, `ON_ERROR` values other than the abort default, `PURGE`, `VALIDATION_MODE`, pipe load metadata (14 days in the documentation), the rule that a pipe and a bulk COPY should not load the same files, and transformations in the COPY statement. The model reads the files with DuckDB, so DuckDB's CSV and Parquet rules apply, not Snowflake's.
 
-The second layer of reload safety (a MERGE into `CORE` on the primary key) is planned and not built, so today a forced reload duplicates rows in `RAW`, and a test shows it.
+The second layer of reload safety is the MERGE into `CORE` on the primary key (see below). A forced reload still duplicates rows in `RAW`, and a test shows that `CORE` stays the same.
+
+## What the stream and MERGE model does
+
+`FakeStream` in `fake_stream.py` and `merge_core` in `warehouse.py` are our reading of the Snowflake documentation, not Snowflake. Rules, each with a test:
+
+- An append-only stream returns the rows inserted since the last consume, as `INSERT` with `METADATA$ISUPDATE` false. It never returns a delete. The offset is the largest DuckDB `rowid` consumed, so the model assumes the source only gets inserts, as `RAW` does with COPY.
+- A standard stream compares the source with a snapshot kept at the last consume, by key columns. A new key is an insert, a missing key is a delete, and a changed row is a delete and an insert pair with `METADATA$ISUPDATE` true. A rewrite with the same values gives nothing. This path is exercised by tests only, because the flow never deletes from `CORE` and no step consumes the standard stream.
+- A stream starts as if it was created on an empty table: every row already in the source is pending on the first read.
+- `consume` moves the offset to the current state and a second read is empty. Two streams on one table keep separate offsets.
+- `merge_core` copies the pending rows into the table `RAW.journal_lines_stream`, runs the MERGE from the child task body in `V008__task_graph.sql`, and moves the offset, all in one transaction. A failure leaves the offset and the list of changed periods as they were. Inside an open transaction it raises a clean error.
+- The MERGE source keeps one row per `line_id`: newest `_loaded_at`, then largest `_file_name`, then largest `_file_row_number`. Two rows with the same key in one batch therefore give no nondeterministic MERGE error.
+- The MERGE updates a matching `CORE` row only when the source `_loaded_at` is the same or newer (`WHEN MATCHED AND s._loaded_at >= t._loaded_at`), so a load with an older clock cannot overwrite a newer row. The same rule guards `CORE.chart_of_accounts`. When two loads carry the same `_loaded_at` the later merge wins, because `CORE` does not keep the file name. Putting older content back under the same file name is skipped earlier by the COPY model (same name and checksum), so it never reaches the stream. A test records this. Snowflake may treat such a file differently.
+- `merge_core` records the period of each pending row and the period of the existing row with the same `line_id` in `META.dirty_periods`, so a correction that moves a line to another period refreshes both periods.
+- `build_mart` creates the view `MART.dt_trial_balance_monthly` from the dynamic table query, and keeps the table `MART.trial_balance_snapshot` equal to that view by refreshing the changed periods. The snapshot is a fake of the refresh and not a Snowflake object. `full=True` rebuilds it from the view.
+- `dim_account`, `dim_period` and `fct_gl_line` are views over `CORE` (`V006__star_schema.sql`), so they follow `CORE` at once. `dim_period` reads the year and the month from the period text `YYYY-MM`.
+
+Not modeled: stream staleness, the stream offset on a clone, `SHOW_INITIAL_ROWS`, the `COPY_TRACKING` columns, schedule jitter, and what `SYSTEM$STREAM_HAS_DATA` returns on a real account.
+
+## What the task graph check does
+
+`check_task_graph` in `sqlcheck.py` reads every `CREATE TASK` and `ALTER TASK ... RESUME` statement of one file. It reports: a task created twice, a predecessor that is not created in the file, a cycle, more than one root task in one graph, more than 1000 tasks, more than 100 predecessors or 100 children for one task, a task that is never resumed, and a parent resumed before its child. The limits come from https://docs.snowflake.com/en/user-guide/tasks-graphs (read 2026-11-25). The body after `AS` of every task must also parse with sqlglot. A graph that spans two files is not checked as one graph. Each rule has a negative test in `tests/test_task_graph.py`.
 
 ## What `dialect.py` does today
 
@@ -78,7 +99,7 @@ A statement that sqlglot returns as a generic command and that no rule covers is
 ## Cannot run locally
 
 - Real stages, `PUT`, `COPY INTO` with load metadata, Snowpipe.
-- Streams, tasks, task graphs and their timing.
+- Streams, tasks, task graphs and their timing (the model above is not Snowflake).
 - Dynamic table refresh and its refresh mode.
 - Role hierarchy, `IS_ROLE_IN_SESSION`, policy attachment.
 - Clone, Time Travel, UNDROP, clustering behavior.

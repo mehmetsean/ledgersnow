@@ -148,6 +148,19 @@ def statement_kind(normalized: str) -> str:
     return words[0]
 
 
+def ddl_body(statement: str) -> str | None:
+    segments, _ = scan(statement)
+    for segs in segments:
+        for index, (kind, text) in enumerate(segs):
+            if kind != "code":
+                continue
+            found = re.search(r"\bAS\b", text, re.IGNORECASE)
+            if found:
+                rest = text[found.end() :] + "".join(t for _, t in segs[index + 1 :])
+                return rest.strip()
+    return None
+
+
 def _stream(t: str) -> list[str]:
     head = rf"CREATE (OR REPLACE )?STREAM (IF NOT EXISTS )?{NAME} "
     if re.match(head + rf"(ON (TABLE|VIEW|STAGE|EXTERNAL TABLE) |CLONE ){NAME}", t):
@@ -167,6 +180,123 @@ def _task(t: str) -> list[str]:
         out.append("root task has no WHEN condition")
     if " AS " not in t:
         out.append("task has no AS body")
+    return out
+
+
+def _task_body(statement: str) -> list[str]:
+    body = ddl_body(statement)
+    if body is None:
+        return []
+    try:
+        sqlglot.parse_one(body, read="snowflake")
+    except SqlglotError as err:
+        first = str(err).splitlines()[0][:120]
+        return [f"task body does not parse: {first}"]
+    return []
+
+
+MAX_TASKS = 1000
+MAX_LINKS = 100
+TASK_HEAD = rf"CREATE (?:OR REPLACE )?TASK (?:IF NOT EXISTS )?({NAME})\b"
+AFTER_LIST = rf"\bAFTER ({NAME}(?:\s*,\s*{NAME})*)"
+RESUME = rf"ALTER TASK (?:IF EXISTS )?({NAME}) RESUME\b"
+
+
+def _find(components: dict[str, str], name: str) -> str:
+    while components[name] != name:
+        components[name] = components[components[name]]
+        name = components[name]
+    return name
+
+
+def _cycle_members(parents: dict[str, list[str]]) -> list[str]:
+    left = {name: len(found) for name, found in parents.items()}
+    children: dict[str, list[str]] = {name: [] for name in parents}
+    for name, found in parents.items():
+        for parent in found:
+            children[parent].append(name)
+    ready = [name for name, n in left.items() if n == 0]
+    while ready:
+        name = ready.pop()
+        for child in children[name]:
+            left[child] -= 1
+            if left[child] == 0:
+                ready.append(child)
+    return sorted(name for name, n in left.items() if n > 0)
+
+
+def check_task_graph(statements: Sequence[str]) -> list[str]:
+    parents: dict[str, list[str]] = {}
+    resumed: list[str] = []
+    out: list[str] = []
+    for statement in statements:
+        norm = normalize(statement)
+        head = re.match(TASK_HEAD, norm)
+        if head:
+            name = head.group(1)
+            after = re.search(AFTER_LIST, norm)
+            if name in parents:
+                out.append(f"task {name} is created twice")
+            parents[name] = re.findall(NAME, after.group(1)) if after else []
+            continue
+        resume = re.fullmatch(RESUME, norm)
+        if resume:
+            resumed.append(resume.group(1))
+    if not parents:
+        return out
+    if len(parents) > MAX_TASKS:
+        out.append(f"task graph has more than {MAX_TASKS} tasks")
+    children: dict[str, int] = {}
+    for name, found in parents.items():
+        if len(found) > MAX_LINKS:
+            out.append(f"task {name} has more than {MAX_LINKS} predecessors")
+        for parent in found:
+            if parent not in parents:
+                out.append(f"task {name} runs after {parent}, which is not created")
+            children[parent] = children.get(parent, 0) + 1
+    for name, count in sorted(children.items()):
+        if count > MAX_LINKS:
+            out.append(f"task {name} has more than {MAX_LINKS} child tasks")
+    cycle = _cycle_members(
+        {n: [p for p in found if p in parents] for n, found in parents.items()}
+    )
+    if cycle:
+        out.append(f"task graph has a cycle through {', '.join(cycle)}")
+    out.extend(_root_findings(parents))
+    out.extend(_resume_findings(parents, resumed))
+    return out
+
+
+def _root_findings(parents: dict[str, list[str]]) -> list[str]:
+    components = {name: name for name in parents}
+    for name, found in parents.items():
+        for parent in found:
+            if parent in parents:
+                components[_find(components, name)] = _find(components, parent)
+    roots: dict[str, list[str]] = {}
+    for name, found in parents.items():
+        roots.setdefault(_find(components, name), [])
+        if not found:
+            roots[_find(components, name)].append(name)
+    out = []
+    for names in roots.values():
+        if len(names) > 1:
+            out.append(
+                f"one task graph has several root tasks: {', '.join(sorted(names))}"
+            )
+    return out
+
+
+def _resume_findings(parents: dict[str, list[str]], resumed: list[str]) -> list[str]:
+    out = []
+    order = {name: i for i, name in enumerate(resumed)}
+    for name in sorted(parents):
+        if name not in order:
+            out.append(f"task {name} is never resumed (tasks are created suspended)")
+    for name, found in sorted(parents.items()):
+        for parent in found:
+            if name in order and parent in order and order[parent] < order[name]:
+                out.append(f"task {parent} is resumed before its child {name}")
     return out
 
 
@@ -281,7 +411,10 @@ def check_statement(statement: str) -> list[tuple[str, str]]:
     kind = kind_of(statement)
     rule = RULES.get(kind)
     if rule is not None:
-        return [(kind, m) for m in rule(norm)]
+        found = [(kind, m) for m in rule(norm)]
+        if kind == "CREATE TASK":
+            found += [(kind, m) for m in _task_body(statement)]
+        return found
     try:
         tree = sqlglot.parse_one(statement, read="snowflake")
     except SqlglotError as err:
@@ -299,6 +432,8 @@ def check_text(text: str, file: str = "<text>") -> list[Finding]:
     for number, statement in enumerate(statements, start=1):
         for kind, message in check_statement(statement):
             out.append(Finding(file, number, kind, message))
+    for message in check_task_graph(statements):
+        out.append(Finding(file, len(statements), "TASK GRAPH", message))
     if open_kind is not None:
         out.append(Finding(file, len(statements), "FILE", f"unterminated {open_kind}"))
     return out

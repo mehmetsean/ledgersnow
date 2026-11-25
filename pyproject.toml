@@ -38,6 +38,7 @@ packages = ["src/ledgersnow"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: starts a second Python process"]
 addopts = "-n 2 --cov=ledgersnow --cov-branch --cov-fail-under=90 --cov-report=term-missing"
 
 [tool.ruff]
@@ -51,7 +52,7 @@ ignore = ["E501"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "benchmarks"]
 
 [[tool.mypy.overrides]]
 module = "synthbiz.*"
