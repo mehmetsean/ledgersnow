@@ -1,6 +1,6 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, ten migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table, a task graph, a result table and a JSON copy of the chart of accounts), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python stored procedure and one Snowpark Python function (run only in Snowpark local testing mode), and a JSON copy of the chart of accounts read with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN` (run only on DuckDB). The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Policies, roles, the release script, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
+Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts and a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python stored procedure and one Snowpark Python function (run only in Snowpark local testing mode), and a JSON copy of the chart of accounts read with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN` (run only on DuckDB). The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Security as code is built: roles, grants, one masking policy and one row access policy as SQL files, a grant model with least privilege rules, and the policy bodies run on DuckDB as macros under a settable set of session roles. Attaching the policies, enforcement, `IS_ROLE_IN_SESSION` and the role hierarchy were not run on Snowflake. The release script, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
 
 Each feature is planned to carry one of three labels:
 
@@ -25,12 +25,18 @@ The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 .venv/bin/python -c "import duckdb; from pathlib import Path; from ledgersnow.migrate import apply, load_migrations; print(apply(duckdb.connect(), load_migrations(Path('sql/migrations'))))"
 ```
 
-It prints `[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]`.
+It prints `[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]`.
 
 To run the Snowpark and JSON tests (local testing mode and DuckDB, not Snowflake):
 
 ```
 .venv/bin/pytest tests/test_snowpark.py tests/test_snowpark_sql.py tests/test_semi.py --no-cov
+```
+
+To run the security tests (policy bodies as DuckDB macros, grant model; nothing here touches Snowflake):
+
+```
+.venv/bin/pytest tests/test_policy.py tests/test_grants.py --no-cov
 ```
 
 To run the benchmark (DuckDB on this machine, not Snowflake):
@@ -55,6 +61,8 @@ It compares both final tables first and prints the timings only if they match. F
 - A forced reload duplicates rows in `RAW`. The MERGE into `CORE` on the primary key is the second layer, and a test shows that `CORE` stays the same.
 - The stream model and the task graph check are our reading of the documentation. The root and child tasks, the streams and the dynamic table were never created on Snowflake, and whether the dynamic table can refresh incrementally is unknown.
 - The statement splitter handles single quotes with doubled or backslash escapes, double quotes, `$$` bodies and comments. A file that ends inside an open quote, `$$` body or comment gets a finding.
+- The policy bodies ran on DuckDB as macros. `IS_ROLE_IN_SESSION` there only checks the roles set by `with_session_roles`, and it does not follow the role hierarchy as Snowflake does. Creating roles, grants, attaching the policies and enforcement were not run on Snowflake. The roles and grants are checked as text and by a grant model that applies the rules in [docs/adr/0008-security-as-code.md](docs/adr/0008-security-as-code.md).
+- The security files use the database name `LEDGERSNOW_DEV` and the warehouse name `LEDGER_WH`. The warehouse is not created yet.
 - All data is synthetic. See [DATA.md](DATA.md).
 
 Decision support only. Not legal, tax, accounting or assurance advice. No guarantee of compliance.

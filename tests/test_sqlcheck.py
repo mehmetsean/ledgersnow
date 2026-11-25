@@ -304,6 +304,20 @@ def test_sqlglot_result_by_kind(name: str) -> None:
     assert sqlglot_result(sample) == SQLGLOT_RESULT[name]
 
 
+@pytest.mark.parametrize(
+    "statement, expected",
+    [
+        ("GRANT USAGE ON WAREHOUSE W TO ROLE r", "parsed"),
+        ("GRANT ROLE a TO ROLE b", "command"),
+        ("GRANT SELECT ON ALL TABLES IN SCHEMA D.RAW TO ROLE r", "command"),
+        ("GRANT SELECT ON FUTURE TABLES IN SCHEMA D.RAW TO ROLE r", "command"),
+    ],
+)
+def test_sqlglot_result_for_grant_forms(statement: str, expected: str) -> None:
+    assert sqlglot_result(statement) == expected
+    assert check_statement(statement) == []
+
+
 def test_sqlglot_cannot_parse_row_access_policy() -> None:
     assert sqlglot_result(GOOD["row_access"]) == "error"
 

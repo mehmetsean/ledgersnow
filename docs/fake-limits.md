@@ -2,7 +2,7 @@
 
 Nothing in this repo has run on Snowflake. Each row below says what kind of check is planned or built for a feature. The labels are: "ran locally" (code ran on this machine, on DuckDB for SQL that DuckDB can run), "checked as text" (a parser or a rule read the SQL and nothing executed it) and "written, linted, not run yet" (no local tool can run it).
 
-The column "Built" says whether the row exists in the code today. Built rows: the first row, the window functions row, MERGE, the clustering row (rewrite only), the stages, file formats and COPY INTO row, the pipe row, streams (as a model), tasks (text checks only), dynamic tables (query body and a snapshot model), `VARIANT` with `PARSE_JSON` and `LATERAL FLATTEN`, and the Snowpark code. Every other row is planned, and the wording of its local status is a plan.
+The column "Built" says whether the row exists in the code today. Built rows: the first row, the window functions row, MERGE, the clustering row (rewrite only), the stages, file formats and COPY INTO row, the pipe row, streams (as a model), tasks (text checks only), dynamic tables (query body and a snapshot model), `VARIANT` with `PARSE_JSON` and `LATERAL FLATTEN`, the Snowpark code, the masking and row access policies (bodies only) and roles and grants (text and model only). Every other row is planned, and the wording of its local status is a plan.
 
 | Feature | Built | Local status | How it is tested instead |
 | --- | --- | --- | --- |
@@ -15,8 +15,8 @@ The column "Built" says whether the row exists in the code today. Built rows: th
 | Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | yes | Not run. The MERGE in the child task body runs on DuckDB through `merge_core` | A structural check of the DDL (see below); "written, linted, not run yet" |
 | Dynamic tables | yes | The query body ran as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior are not run | DDL checked for required clauses and a lag of at least 60 seconds; a snapshot table kept in step by period is compared with the view |
 | `VARIANT`, `PARSE_JSON`, `LATERAL FLATTEN` | yes | Ran locally on DuckDB after the rewrites in `dialect.py`: the shipped insert and the shipped view run as `JSON`, `json()` and `UNNEST`. Not run on Snowflake | The flattened rows equal the rows of the synthbiz CSV; a property test on random accounts |
-| Masking and row access policies | no | Policy bodies are planned to run on DuckDB as macros with a settable session role. Attaching and enforcement are not run | Body logic tests; ALTER statements checked as text |
-| Roles and grants | no | Not run | A grant model built from the SQL files is planned to be checked for least privilege rules |
+| Masking and row access policies | yes | Ran locally on DuckDB as macros (`policy.py`): the two bodies in `sql/security/policies.sql` run as written, under a role set from `with_session_roles`. Attaching the policies and enforcement are not run | Body logic tests on the planted rows of `labels.csv`, a hypothesis test; the CREATE and ALTER statements are checked as text |
+| Roles and grants | yes | Not run. `grants.py` parses the files into a grant model and checks it | The model is checked for the least privilege rules below; the statements are checked as text |
 | Resource monitor, warehouse settings | no | Not run | Text checks; "written, linted, not run yet" |
 | Zero-copy clone, Time Travel (`AT`, `BEFORE`), UNDROP | no | Not run (DuckDB has neither) | The release script is planned to build its statements through one tested function; text checks only |
 | Clustering keys | rewrite only | The key is removed in translation (`dialect.py`, tested with a hand-written statement) | Text check; no performance claim |
@@ -97,7 +97,8 @@ Checked with sqlglot 30.35.0, Snowflake dialect, by `tests/test_sqlcheck.py` (`t
 | ALTER TASK | Command | Regex rule: `RESUME`, `SUSPEND`, `REFRESH` or a `SET`, `UNSET`, `MODIFY` form |
 | ALTER TABLE ... POLICY | Command | Regex rule: the masking set and unset, row access add and drop forms |
 | CREATE PROCEDURE, CREATE FUNCTION | Parsed | Regex rule: Python language, `RUNTIME_VERSION`, `RETURNS`, one `.py` file in `IMPORTS`, a `HANDLER` of the form `module.function`, and for a procedure `PACKAGES` with `snowflake-snowpark-python`. The rule is narrower than Snowflake on purpose: this repo registers Python routines from stage files only |
-| CREATE WAREHOUSE, STAGE, FILE FORMAT, TABLE, SCHEMA, GRANT, COPY (including the transforming form with `METADATA$FILENAME` used in `sql/load/copy_journal_lines.sql`) | Parsed | Parse only |
+| GRANT, REVOKE | Parsed for one named object; Command for `GRANT ROLE` and the `ALL` and `FUTURE` forms (`tests/test_sqlcheck.py`, `test_sqlglot_result_for_grant_forms`) | Rule: the statement must be one of the forms `parse_grants` reads (see below); REVOKE is refused |
+| CREATE WAREHOUSE, STAGE, FILE FORMAT, TABLE, SCHEMA, COPY (including the transforming form with `METADATA$FILENAME` used in `sql/load/copy_journal_lines.sql`) | Parsed | Parse only |
 
 A statement that sqlglot returns as a generic command and that no rule covers is reported as a finding, so no statement passes unchecked. The regex rules read normalized text (comments removed, upper case, single spaces). They check the clauses named above and nothing else: a statement can pass the rule and still fail on Snowflake.
 
@@ -111,6 +112,18 @@ The handlers are in `src/ledgersnow/snow/`. They ran only in Snowpark local test
 - `sql/snowpark/register.sql` imports the two handler files from `RAW.ledger_stage`. Nothing in the repo uploads them yet: the `PUT` is planned for the release script and the proof script.
 - How Snowflake maps a `NUMBER` argument to a Python value in a function is not verified here. The register SQL uses `RUNTIME_VERSION = '3.12'`, which was not checked against the versions Snowflake offers.
 - `semi.py` writes one JSON array from the synthbiz `chart_of_accounts.csv` (an empty CSV field becomes null), checks the text before any insert (valid JSON, no duplicate keys, no `NaN`, an array of objects with exactly the table columns and text or null values, at most 5,000,000 bytes), and inserts it with `sql/load/insert_accounts_json.sql`. The flattened view `MART.chart_of_accounts_json_flat` gives one row per account.
+
+## What the policy macros and the grant model do
+
+`policy.py` and `grants.py` are our reading of the Snowflake documentation, run on DuckDB and in Python. They are not Snowflake. Rules, each with a test:
+
+- `install_macros` turns each `CREATE ... MASKING POLICY` and `CREATE ... ROW ACCESS POLICY` in a file into a DuckDB macro with the same name and the same body text. The argument types and the return type are dropped. `ALTER TABLE ... POLICY` statements are skipped (checked as text). Any other statement kind raises `PolicyError`.
+- `IS_ROLE_IN_SESSION(r)` is a macro that is true when the upper case of `r` is in `META.session_roles`, the table that `with_session_roles` replaces. Snowflake also counts the roles that a session role inherits. The macro does not, so a test under `LEDGER_VIEWER` does not show what `SYSADMIN` sees.
+- The mask is the fixed text `***MASKED***`, also for NULL. A role set without `LEDGER_ANALYST` (including the empty set) sees the mask. Any role set with it sees the value unchanged.
+- The row access body is true when one mapped `source_type` of a session role equals the argument. The mapping is `SECURITY.role_source_map`, filled by `V011__security_mapping.sql`. A NULL `source_type` is not visible. `LEDGER_LOADER` is mapped to every source type because a MERGE under a row access policy must see the rows it matches.
+- A DuckDB macro is inlined, so a caller column with the name of a column inside the policy body is captured by the body. The map columns are named `role_name` and `allowed_source_type` so they do not share a name with any `journal_lines` column, and a test checks this.
+- `parse_grants` reads `GRANT ROLE a TO ROLE b` and `GRANT privileges ON [FUTURE|ALL] object TO ROLE r` with the object kinds table, view, dynamic table, schema, database, warehouse, stage, file format, stream, task and pipe. It refuses REVOKE, quoted names, grants to users or shares, procedures and any other form with a `GrantError`. Names are upper cased.
+- `check_least_privilege` reports: a non-owner role with OWNERSHIP, any grant to `PUBLIC`, `ALL PRIVILEGES`, `ACCOUNTADMIN` granted to a role, a role cycle, a top level role (one not granted to another non-owner role) that does not reach `USAGE` on exactly one warehouse, a loader role (`LEDGER_LOADER`) with any privilege on schema `MART`, and a reader role (`LEDGER_ANALYST`, `LEDGER_VIEWER`) with `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `WRITE`, `OWNERSHIP` or `ALL PRIVILEGES`. Privileges are inherited along `GRANT ROLE` edges. The database name `LEDGERSNOW_DEV` and the warehouse `LEDGER_WH` are written into the SQL files, and `LEDGER_WH` is not created yet.
 
 ## Cannot run locally
 

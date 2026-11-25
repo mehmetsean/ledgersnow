@@ -294,7 +294,10 @@ def test_bad_session_role_is_refused(
 
 def test_bad_role_leaves_the_old_roles(conn: duckdb.DuckDBPyConnection) -> None:
     with_session_roles(conn, [ANALYST])
-    with pytest.raises(PolicyError):
+    with pytest.raises(
+        PolicyError,
+        match=re.escape("session role must be upper case letters, digits, _"),
+    ):
         with_session_roles(conn, [VIEWER, "bad"])
     assert masked(conn, "x") == "x"
 

@@ -15,3 +15,4 @@
 - `scripts/reproduce_readme.py --check`, run by `make check`, recomputes the row ratios and the migration list shown in the README and docs/benchmark.md.
 - Benchmark of a full rebuild against the incremental merge, with an equality check before any number is printed.
 - Snowpark Python procedure and function (local testing mode only), migrations V009 and V010, the JSON copy of the chart of accounts with rewrites for `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN`, and a text rule for Python routine registration.
+- Security as code: role, grant and policy SQL files in `sql/security/`, migration V011 (role to source type map), `grants.py` (grant model and least privilege rules), `policy.py` (policy bodies run on DuckDB as macros under a settable role set), a `GRANT` text rule in the SQL check, and ADR 0008. Nothing was run on Snowflake.

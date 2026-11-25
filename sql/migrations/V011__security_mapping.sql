@@ -1,4 +1,4 @@
--- role to source type map
+-- role map
 
 CREATE TABLE IF NOT EXISTS SECURITY.role_source_map (
     role_name VARCHAR,
