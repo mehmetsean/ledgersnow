@@ -1,6 +1,6 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts and a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python stored procedure and one Snowpark Python function (run only in Snowpark local testing mode), and a JSON copy of the chart of accounts read with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN` (run only on DuckDB). The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Security as code is built: roles, grants, one masking policy and one row access policy as SQL files, a grant model with least privilege rules, and the policy bodies run on DuckDB as macros under a settable set of session roles. Attaching the policies, enforcement, `IS_ROLE_IN_SESSION` and the role hierarchy were not run on Snowflake. The release script, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
+Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts and a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python stored procedure and one Snowpark Python function (run only in Snowpark local testing mode), and a JSON copy of the chart of accounts read with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN` (run only on DuckDB). The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Security as code is built: roles, grants, one masking policy and one row access policy as SQL files, a grant model with least privilege rules, and the policy bodies run on DuckDB as macros under a settable set of session roles. Attaching the policies, enforcement, `IS_ROLE_IN_SESSION` and the role hierarchy were not run on Snowflake. Cost and safe releases are built as text: a resource monitor and a small warehouse with `AUTO_SUSPEND = 60` and `AUTO_RESUME` in `sql/ops/`, an optional clustering key, `release.py` (statements for a clone, optionally as of some seconds ago, and for a database swap) and `credits.toml` with a helper that turns warehouse seconds into credits. None of it ran on Snowflake. The ops queries, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
 
 Each feature is planned to carry one of three labels:
 
@@ -39,6 +39,14 @@ To run the security tests (policy bodies as DuckDB macros, grant model; nothing 
 .venv/bin/pytest tests/test_policy.py tests/test_grants.py --no-cov
 ```
 
+To run the cost and release tests (text and arithmetic only; nothing here touches Snowflake):
+
+```
+.venv/bin/pytest tests/test_release.py tests/test_credits.py tests/test_ops_sql.py --no-cov
+```
+
+The settings and the credit rates are explained in [docs/cost.md](docs/cost.md). The clustering key file is optional and makes no speed claim: the documentation describes clustering for tables of multiple terabytes, and this data is far smaller.
+
 To run the benchmark (DuckDB on this machine, not Snowflake):
 
 ```
@@ -62,7 +70,8 @@ It compares both final tables first and prints the timings only if they match. F
 - The stream model and the task graph check are our reading of the documentation. The root and child tasks, the streams and the dynamic table were never created on Snowflake, and whether the dynamic table can refresh incrementally is unknown.
 - The statement splitter handles single quotes with doubled or backslash escapes, double quotes, `$$` bodies and comments. A file that ends inside an open quote, `$$` body or comment gets a finding.
 - The policy bodies ran on DuckDB as macros. `IS_ROLE_IN_SESSION` there only checks the roles set by `with_session_roles`, and it does not follow the role hierarchy as Snowflake does. Creating roles, grants, attaching the policies and enforcement were not run on Snowflake. The roles and grants are checked as text and by a grant model that applies the rules in [docs/adr/0008-security-as-code.md](docs/adr/0008-security-as-code.md).
-- The security files use the database name `LEDGERSNOW_DEV` and the warehouse name `LEDGER_WH`. The warehouse is not created yet.
+- The security files use the database name `LEDGERSNOW_DEV` and the warehouse name `LEDGER_WH`. `sql/ops/warehouse.sql` creates the warehouse (written, not run).
+- The resource monitor, the warehouse, the clone and swap statements and the policy reference read are text that was checked by rules and tests, not run. The credit rates are from one documentation page read on one date and cover Gen1 warehouses only. The monitor quota of 10 credits is a demo value. See [docs/cost.md](docs/cost.md).
 - All data is synthetic. See [DATA.md](DATA.md).
 
 Decision support only. Not legal, tax, accounting or assurance advice. No guarantee of compliance.

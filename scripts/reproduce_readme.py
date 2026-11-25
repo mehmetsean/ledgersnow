@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -20,12 +21,22 @@ def load_bench() -> ModuleType:
     return module
 
 
+def scratch_dir() -> str | None:
+    base = os.environ.get("TZ_SCRATCH")
+    if not base:
+        return None
+    folder = Path(base) / "tmp"
+    if folder.is_dir():
+        return str(folder)
+    return None
+
+
 def fresh_ratios(
     sets: Sequence[tuple[str, int]],
 ) -> dict[tuple[str, int], tuple[int, int, float, float]]:
     bench = load_bench()
     out = {}
-    with tempfile.TemporaryDirectory() as name:
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as name:
         for size, months in sets:
             row = bench.measure(size, months, 1, Path(name))
             read, wrote = bench.row_ratios(row)

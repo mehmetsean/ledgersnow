@@ -31,7 +31,7 @@ class DialectError(ValueError):
 
 
 PATH_START = r"(?<![:\w.])\w+(?:\.\w+)*:"
-UNSUPPORTED_PATH = re.compile(rf"{PATH_START}[A-Za-z_]\w*\s*[.\[]")
+UNSUPPORTED_PATH = re.compile(rf"{PATH_START}[A-Za-z_]\w*\s*(?:[.\[]|:(?!:))")
 QUOTED_PATH = re.compile(rf"{PATH_START}$")
 
 

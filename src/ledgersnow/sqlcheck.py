@@ -10,6 +10,9 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from ledgersnow.credits import canonical_size, load_rates
+from ledgersnow.release import MAX_OFFSET_SECONDS
+
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 MAX_FILE_BYTES = 1_000_000
@@ -118,6 +121,9 @@ def split_statements(text: str) -> list[str]:
     return out
 
 
+EQUALS = re.compile(r"(?<![<>!=:])=(?![>=])")
+
+
 def normalize(statement: str) -> str:
     statements, _ = scan(statement)
     parts = []
@@ -125,7 +131,8 @@ def normalize(statement: str) -> str:
         for kind, text in segs:
             parts.append(" " if kind == "comment" else text)
         parts.append(" ")
-    return " ".join("".join(parts).upper().split())
+    text = " ".join("".join(parts).upper().split())
+    return " ".join(EQUALS.sub(" = ", text).split())
 
 
 NAME = r'(?:"[^"]+"|[A-Z0-9_$]+)(?:\.(?:"[^"]+"|[A-Z0-9_$]+)){0,2}'
@@ -300,6 +307,13 @@ def _resume_findings(parents: dict[str, list[str]], resumed: list[str]) -> list[
     return out
 
 
+FREQUENCIES = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY", "NEVER")
+STAMP_RE = (
+    r"'\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?: ?[A-Z_/+:0-9-]+)?'"
+)
+START_RE = rf"IMMEDIATELY|{STAMP_RE}"
+VALUE = r"('[^']*'|\S+)"
+ACTIONS = ("NOTIFY", "SUSPEND", "SUSPEND_IMMEDIATE")
 UNIT_SECONDS = {"SECOND": 1, "MINUTE": 60, "HOUR": 3600, "DAY": 86400}
 
 
@@ -362,12 +376,120 @@ def _pipe(t: str) -> list[str]:
 
 def _resource_monitor(t: str) -> list[str]:
     out = []
-    if re.search(r"\bCREDIT_QUOTA = \d", t) is None:
+    quota = re.search(r"\bCREDIT_QUOTA = (\S+)", t)
+    if quota is None:
         out.append("resource monitor has no CREDIT_QUOTA")
-    action = r"(NOTIFY|SUSPEND_IMMEDIATE|SUSPEND)"
-    if re.search(rf"\bTRIGGERS ON \d+ PERCENT DO {action}", t) is None:
+    elif re.fullmatch(r"\d+(?:\.\d+)?", quota.group(1)) is None:
+        out.append("CREDIT_QUOTA must be a plain number such as 10 or 2.5")
+    elif float(quota.group(1)) <= 0:
+        out.append("CREDIT_QUOTA must be above 0")
+    if re.search(r"\bTRIGGERS ON \S+ PERCENT DO \w", t) is None:
         out.append("resource monitor has no trigger (ON n PERCENT DO action)")
+    if re.search(r"\bDO \w+ ?,", t):
+        out.append("triggers are not separated by commas")
+    for percent in re.findall(r"\bON (\S+) PERCENT DO", t):
+        if re.fullmatch(r"\d+(?:\.\d+)?", percent) is None or float(percent) <= 0:
+            out.append(f"trigger percent must be a number above 0, got {percent[:20]}")
+    for action in re.findall(r"\bDO (\w+)", t):
+        if action not in ACTIONS:
+            out.append(
+                f"trigger action {action} is not NOTIFY, SUSPEND or SUSPEND_IMMEDIATE"
+            )
+    freq = re.search(r"\bFREQUENCY = (\S+)", t)
+    if freq and freq.group(1) not in FREQUENCIES:
+        out.append("FREQUENCY must be DAILY, WEEKLY, MONTHLY, YEARLY or NEVER")
+    start = re.search(rf"\bSTART_TIMESTAMP = {VALUE}", t)
+    if freq and freq.group(1) != "NEVER" and start is None:
+        out.append("resource monitor has FREQUENCY but no START_TIMESTAMP")
+    if start and re.fullmatch(START_RE, start.group(1)) is None:
+        out.append("START_TIMESTAMP must be IMMEDIATELY or a quoted timestamp")
+    end = re.search(rf"\bEND_TIMESTAMP = {VALUE}", t)
+    if end and re.fullmatch(STAMP_RE, end.group(1)) is None:
+        out.append("END_TIMESTAMP must be a quoted timestamp")
     return out
+
+
+MAX_AUTO_SUSPEND = 86400
+MAX_CLUSTERS = 300
+SUSPEND_MSG = (
+    f"AUTO_SUSPEND must be a whole number of seconds from 1 to {MAX_AUTO_SUSPEND} "
+    "(0 and NULL never suspend)"
+)
+
+
+def _settings(t: str) -> list[str]:
+    out = []
+    size = re.search(r"\bWAREHOUSE_SIZE = (\S+)", t)
+    if size and canonical_size(size.group(1)) not in load_rates()[0]:
+        out.append(f"unknown WAREHOUSE_SIZE {size.group(1)[:30]}")
+    suspend = re.search(r"\bAUTO_SUSPEND = (\S+)", t)
+    if suspend:
+        ok = re.fullmatch(r"[1-9]\d{0,9}", suspend.group(1)) is not None
+        if not ok or int(suspend.group(1)) > MAX_AUTO_SUSPEND:
+            out.append(SUSPEND_MSG)
+    resume = re.search(r"\bAUTO_RESUME = (\S+)", t)
+    if resume and resume.group(1) != "TRUE":
+        out.append("AUTO_RESUME must be TRUE")
+    clusters = re.search(r"\bMAX_CLUSTER_COUNT = (\S+)", t)
+    if clusters:
+        ok = re.fullmatch(r"[1-9]\d{0,9}", clusters.group(1)) is not None
+        if not ok or int(clusters.group(1)) > MAX_CLUSTERS:
+            out.append(
+                f"MAX_CLUSTER_COUNT must be a whole number from 1 to {MAX_CLUSTERS}"
+            )
+    return out
+
+
+def _create_warehouse(t: str) -> list[str]:
+    out = _settings(t)
+    if re.search(r"\bWAREHOUSE_SIZE = ", t) is None:
+        out.append("warehouse has no WAREHOUSE_SIZE")
+    if re.search(r"\bAUTO_SUSPEND = ", t) is None:
+        out.append("warehouse has no AUTO_SUSPEND")
+    if re.search(r"\bAUTO_RESUME = ", t) is None:
+        out.append("warehouse has no AUTO_RESUME")
+    initial = re.search(r"\bINITIALLY_SUSPENDED = (\S+)", t)
+    if initial and initial.group(1) not in ("TRUE", "FALSE"):
+        out.append("INITIALLY_SUSPENDED must be TRUE or FALSE")
+    return out
+
+
+def _alter_warehouse(t: str) -> list[str]:
+    head = rf"ALTER WAREHOUSE (IF EXISTS )?{NAME} "
+    if re.fullmatch(head + r"(SUSPEND|RESUME( IF SUSPENDED)?)", t):
+        return []
+    if re.match(head + r"SET \S", t) is None:
+        return ["alter warehouse must be SET, SUSPEND or RESUME"]
+    out = _settings(t)
+    if re.search(r"\bINITIALLY_SUSPENDED\b", t):
+        out.append("INITIALLY_SUSPENDED applies only to CREATE WAREHOUSE")
+    return out
+
+
+def _create_database(t: str) -> list[str]:
+    if re.search(r"\b(AT|BEFORE) ?\(", t) is None:
+        return []
+    out = []
+    if t.startswith("CREATE OR REPLACE "):
+        out.append("a clone with a time travel clause must not use OR REPLACE")
+    found = re.search(r"\b(AT|BEFORE) \( ?OFFSET => -(\d+) ?\)", t)
+    if found is None:
+        out.append("clone time travel clause must be OFFSET => -n")
+    elif not 1 <= int(found.group(2)) <= MAX_OFFSET_SECONDS:
+        out.append(f"clone offset must be from 1 to {MAX_OFFSET_SECONDS} seconds")
+    return out
+
+
+def _alter_database(t: str) -> list[str]:
+    swap = re.fullmatch(
+        rf"ALTER DATABASE (?:IF EXISTS )?({NAME}) SWAP WITH ({NAME})", t
+    )
+    if swap and swap.group(1) == swap.group(2):
+        return ["a swap needs two different database names"]
+    tail = rf"(SWAP WITH {NAME}|RENAME TO {NAME}|SET \S.*|UNSET \S.*)"
+    if re.fullmatch(rf"ALTER DATABASE (IF EXISTS )?{NAME} {tail}", t):
+        return []
+    return ["alter database must be SWAP WITH, RENAME TO, SET or UNSET"]
 
 
 def _role(t: str) -> list[str]:
@@ -420,6 +542,10 @@ RULES: dict[str, Callable[[str], list[str]]] = {
     "CREATE ROW ACCESS POLICY": _row_access,
     "CREATE PIPE": _pipe,
     "CREATE RESOURCE MONITOR": _resource_monitor,
+    "CREATE WAREHOUSE": _create_warehouse,
+    "ALTER WAREHOUSE": _alter_warehouse,
+    "CREATE DATABASE": _create_database,
+    "ALTER DATABASE": _alter_database,
     "CREATE ROLE": _role,
     "GRANT": _grant,
     "REVOKE": _grant,
@@ -438,12 +564,37 @@ def kind_of(statement: str) -> str:
     return kind
 
 
+CLONE_HEAD = (
+    r"CREATE (?:OR REPLACE )?(?:(?:TRANSIENT|TEMPORARY) )?"
+    rf"(?:{OBJECTS}) (?:IF NOT EXISTS )?({NAME}) CLONE ({NAME})\b"
+)
+TRAVEL_RE = re.compile(r"\b(AT|BEFORE) ?\( ?(OFFSET|TIMESTAMP|STATEMENT|STREAM) ?=>")
+WRITE_KINDS = ("INSERT", "UPDATE", "DELETE", "MERGE", "COPY", "TRUNCATE")
+
+
+def _time_travel(statement: str, kind: str) -> list[str]:
+    segments, _ = scan(statement)
+    code = " ".join(t for segs in segments for k, t in segs if k == "code")
+    code = " ".join(code.upper().split())
+    clone = re.match(CLONE_HEAD, code)
+    out = []
+    if clone and clone.group(1) == clone.group(2):
+        out.append("a clone needs a name different from its source")
+    if TRAVEL_RE.search(code) is None:
+        return out
+    is_clone = clone is not None
+    if kind in WRITE_KINDS or (kind.startswith("CREATE") and not is_clone):
+        out.append("AT or BEFORE clause in a statement that writes and is not a clone")
+    return out
+
+
 def check_statement(statement: str) -> list[tuple[str, str]]:
     norm = normalize(statement)
     kind = kind_of(statement)
+    found = [(kind, m) for m in _time_travel(statement, kind)]
     rule = RULES.get(kind)
     if rule is not None:
-        found = [(kind, m) for m in rule(norm)]
+        found += [(kind, m) for m in rule(norm)]
         if kind == "CREATE TASK":
             found += [(kind, m) for m in _task_body(statement)]
         return found
@@ -451,10 +602,12 @@ def check_statement(statement: str) -> list[tuple[str, str]]:
         tree = sqlglot.parse_one(statement, read="snowflake")
     except SqlglotError as err:
         first = str(err).splitlines()[0][:120]
-        return [(kind, f"parse error: {first}")]
+        return found + [(kind, f"parse error: {first}")]
     if isinstance(tree, exp.Command):
-        return [(kind, "generic command in sqlglot and no rule covers this kind")]
-    return []
+        return found + [
+            (kind, "generic command in sqlglot and no rule covers this kind")
+        ]
+    return found
 
 
 def check_text(text: str, file: str = "<text>") -> list[Finding]:

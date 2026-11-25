@@ -17,4 +17,6 @@ Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev to
 
 hatchling is the build backend and is not installed in the check environment. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.
 
+Snowflake documentation: the settings, credit rates and statement forms in this repo were read from docs.snowflake.com pages (URLs and read dates are in docs/cost.md, credits.toml and docs/spec.md). No Snowflake text or code is copied. Snowflake is a trademark of Snowflake Inc., and this repo is not affiliated with it.
+
 synthbiz, pinned to commit 5ce1ee1 (tag v0.3.0, own repo, all rights reserved), is a runtime dependency that supplies the table and column names, and generates the input data in tests.

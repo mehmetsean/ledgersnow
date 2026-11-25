@@ -210,6 +210,9 @@ def test_json_rules_never_raise(body: str) -> None:
         ("SELECT t.v:a.b::VARCHAR", "nested or indexed VARIANT path is not supported"),
         ("SELECT v:a[0]", "nested or indexed VARIANT path is not supported"),
         ("SELECT v:a [0]", "nested or indexed VARIANT path is not supported"),
+        ("SELECT v:a:b", "nested or indexed VARIANT path is not supported"),
+        ("SELECT v:a :b", "nested or indexed VARIANT path is not supported"),
+        ("SELECT t.v:a:b::VARCHAR", "nested or indexed VARIANT path is not supported"),
         ('SELECT v:"A b"', "quoted VARIANT path is not supported"),
         ('SELECT t.v:"A b"::VARCHAR', "quoted VARIANT path is not supported"),
         (
@@ -226,6 +229,12 @@ def test_json_rules_never_raise(body: str) -> None:
 def test_unsupported_json_forms_raise(source: str, message: str) -> None:
     with pytest.raises(DialectError, match=re.escape(message) + "$"):
         to_duckdb(source)
+
+
+def test_cast_after_a_path_is_not_a_colon_chain() -> None:
+    assert to_duckdb("SELECT v:a::VARCHAR, v:b") == (
+        "SELECT CAST(json_extract_string(v, '$.a') AS VARCHAR), json_extract(v, '$.b')"
+    )
 
 
 def test_paths_in_strings_and_comments_are_not_refused() -> None:

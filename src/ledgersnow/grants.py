@@ -21,6 +21,8 @@ WRITES = frozenset(
         "MODIFY",
         "MANAGE GRANTS",
         "OPERATE",
+        "CREATE",
+        "APPLY",
     }
 )
 WRITE_STARTS = ("CREATE ", "APPLY ")

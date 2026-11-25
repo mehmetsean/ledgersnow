@@ -119,7 +119,7 @@ def test_reconcile_twice_keeps_one_row_and_follows_new_data(session: Session) ->
 def test_reconcile_empty_period(session: Session) -> None:
     reset(session, HAND)
     assert reconcile(session, "2030-12") == (
-        "period 2030-12: 0 lines, debit 0, credit 0, difference 0"
+        "period 2030-12: no lines found, wrote a row of zeros"
     )
     assert results(session) == [("2030-12", 0, 0, 0, 0)]
 
@@ -197,10 +197,13 @@ def test_reconcile_matches_plain_python(
     debit = sum(x[2] for x in mine)
     credit = sum(x[3] for x in mine)
     summary = reconcile(session, period)
-    assert summary == (
-        f"period {period}: {len(mine)} lines, debit {debit}, "
-        f"credit {credit}, difference {debit - credit}"
-    )
+    if mine:
+        assert summary == (
+            f"period {period}: {len(mine)} lines, debit {debit}, "
+            f"credit {credit}, difference {debit - credit}"
+        )
+    else:
+        assert summary == f"period {period}: no lines found, wrote a row of zeros"
     assert results(session) == [(period, len(mine), debit, credit, debit - credit)]
 
 

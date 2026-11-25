@@ -2,6 +2,8 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -49,3 +51,40 @@ def test_missing_table_row_is_reported() -> None:
 
 def test_usage_error() -> None:
     assert load().main([]) == 2
+
+
+def test_scratch_dir_uses_the_env_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = load()
+    monkeypatch.setenv("TZ_SCRATCH", str(tmp_path))
+    assert script.scratch_dir() is None
+    (tmp_path / "tmp").mkdir()
+    assert script.scratch_dir() == str(tmp_path / "tmp")
+
+
+def test_scratch_dir_falls_back_without_the_env_var(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("TZ_SCRATCH", raising=False)
+    assert load().scratch_dir() is None
+    monkeypatch.setenv("TZ_SCRATCH", "")
+    assert load().scratch_dir() is None
+
+
+def test_fresh_ratios_work_folder_is_inside_the_scratch_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = load()
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setenv("TZ_SCRATCH", str(tmp_path))
+    seen: list[str] = []
+    real = script.tempfile.TemporaryDirectory
+
+    def spy(*, dir: str | None = None) -> object:
+        seen.append(str(dir))
+        return real(dir=dir)
+
+    monkeypatch.setattr(script.tempfile, "TemporaryDirectory", spy)
+    assert script.fresh_ratios([]) == {}
+    assert seen == [str(tmp_path / "tmp")]

@@ -62,6 +62,8 @@ def reconcile(session: Session, period: str) -> str:
             when_not_matched().insert({c: new[c] for c in RESULT_COLUMNS}),
         ],
     )
+    if line_count == 0:
+        return f"period {period}: no lines found, wrote a row of zeros"
     return (
         f"period {period}: {line_count} lines, debit {debit}, "
         f"credit {credit}, difference {difference}"
