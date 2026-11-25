@@ -19,6 +19,8 @@ SKIPPED: Mapping[str, str] = {
     "CREATE ROLE": "roles are not run locally",
     "GRANT": "grants are not run locally",
     "REVOKE": "grants are not run locally",
+    "CREATE PROCEDURE": "Snowpark routines are tested through local testing mode",
+    "CREATE FUNCTION": "Snowpark routines are tested through local testing mode",
     "USE": "session context is not modeled",
     "UNDROP": "DuckDB has no UNDROP",
 }
@@ -29,6 +31,13 @@ def _number(match: re.Match[str]) -> str:
     if precision <= 18:
         return "BIGINT"
     return f"DECIMAL({precision},0)"
+
+
+def _path(match: re.Match[str]) -> str:
+    base, name, cast = match.group(1), match.group(2), match.group(3)
+    if cast is None:
+        return f"json_extract({base}, '$.{name}')"
+    return f"CAST(json_extract_string({base}, '$.{name}') AS {cast})"
 
 
 Rewrite = Callable[[re.Match[str]], str] | str
@@ -45,6 +54,17 @@ REWRITES: Mapping[str, tuple[str, Rewrite]] = {
         "",
     ),
     "cluster_by": (r"\s+CLUSTER\s+BY\s*\([^)]*\)", ""),
+    "flatten": (
+        r"\bLATERAL\s+FLATTEN\s*\(\s*INPUT\s*=>\s*(\w+\.\w+)\s*\)\s*(?:AS\s+)?(\w+)",
+        r"LATERAL (SELECT UNNEST(CAST(\1 AS JSON[])) AS value) \2",
+    ),
+    "path": (
+        r"(?<![:\w.])(\w+(?:\.\w+)*):([A-Za-z_]\w*)"
+        r"(?:::([A-Za-z_]\w*(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?))?",
+        _path,
+    ),
+    "parse_json": (r"\bPARSE_JSON\s*\(", "json("),
+    "variant": (r"\bVARIANT\b", "JSON"),
 }
 
 
