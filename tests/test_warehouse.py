@@ -7,6 +7,7 @@ import pytest
 from synthbiz.generate import Dataset
 
 from ledgers import T0, Ledger, Line, lines_csv
+from ledgersnow import warehouse
 from ledgersnow.fake_stream import FakeStream
 from ledgersnow.warehouse import (
     Batch,
@@ -380,3 +381,21 @@ def test_reverting_a_file_to_older_content_is_skipped_by_the_model(
     env.load("f.csv", new)
     assert env.load("f.csv", old) == 0
     assert env.core() == [("L1", "2025-01", "1000", 200, 0)]
+
+
+def test_unknown_task_name_is_a_clean_error() -> None:
+    with pytest.raises(WarehouseError, match="task not found: CORE.nope"):
+        warehouse._task_sql("CORE.nope")
+
+
+def test_failed_mart_refresh_keeps_the_changed_periods(env: Ledger) -> None:
+    env.load("a.csv", FIVE[:3])
+    env.conn.execute("DROP TABLE MART.trial_balance_snapshot")
+    env.conn.execute("CREATE TABLE MART.trial_balance_snapshot (x INTEGER)")
+    env.load("b.csv", FIVE[3:], merge=False)
+    env.conn.execute("CREATE TABLE IF NOT EXISTS META.dirty_periods (period VARCHAR)")
+    env.conn.execute("INSERT INTO META.dirty_periods VALUES ('2025-02')")
+    with pytest.raises(duckdb.Error):
+        build_mart(env.conn)
+    rows = env.conn.execute("SELECT period FROM META.dirty_periods").fetchall()
+    assert rows == [("2025-02",)]
