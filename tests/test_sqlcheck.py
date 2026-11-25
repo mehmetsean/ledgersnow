@@ -232,6 +232,26 @@ BAD = [
         "grant object is not supported",
     ),
     (
+        "GRANT SELECT ON TABLE RAW.t TO ROLE ACCOUNTADMIN",
+        "GRANT",
+        "grant target must not be ACCOUNTADMIN",
+    ),
+    (
+        "grant usage on schema RAW to role public",
+        "GRANT",
+        "grant target must not be PUBLIC",
+    ),
+    (
+        "GRANT ROLE r TO ROLE PUBLIC",
+        "GRANT",
+        "grant target must not be PUBLIC",
+    ),
+    (
+        "GRANT ROLE ACCOUNTADMIN TO ROLE r",
+        "GRANT",
+        "role ACCOUNTADMIN must not be granted",
+    ),
+    (
         "REVOKE SELECT ON TABLE RAW.t FROM ROLE r",
         "REVOKE",
         "REVOKE is not supported",

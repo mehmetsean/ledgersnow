@@ -118,3 +118,25 @@ def test_quoted_semicolon_never_splits(a: str, b: str) -> None:
 def test_dollar_body_never_splits(a: str, b: str) -> None:
     statement = f"X $${a};{b}$$"
     assert split_statements(statement) == [statement]
+
+
+def test_dollars_inside_a_word_are_not_a_quote() -> None:
+    assert split_statements("SELECT a$$b FROM t;") == ["SELECT a$$b FROM t"]
+    assert split_statements("SELECT a$$b FROM t; SELECT 2;") == [
+        "SELECT a$$b FROM t",
+        "SELECT 2",
+    ]
+    assert scan("SELECT a$$b FROM t;")[1] is None
+
+
+def test_dollars_at_a_token_start_still_quote() -> None:
+    assert split_statements("SELECT $$a;b$$; SELECT 2") == [
+        "SELECT $$a;b$$",
+        "SELECT 2",
+    ]
+    assert split_statements("X=$$a;b$$") == ["X=$$a;b$$"]
+    assert split_statements("$$a;b$$") == ["$$a;b$$"]
+
+
+def test_check_text_accepts_dollars_inside_a_word() -> None:
+    assert check_text("SELECT a$$b FROM t;") == []
