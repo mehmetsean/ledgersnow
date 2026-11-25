@@ -158,3 +158,13 @@ def test_the_doc_names_files_that_exist() -> None:
         assert (ROOT / path).exists(), path
     for name in ("sqlcheck.py", "names.py", "plan.py", "credits.toml"):
         assert name in DOC
+
+
+def test_the_readme_describes_what_a_run_creates() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert (
+        "one database, two clones, one warehouse, one resource monitor and nine roles"
+        in text
+    )
+    assert len(NAMES.every_name()) == 1 + 2 + 1 + 1 + (len(DEV_ROLES) + 1)
+    assert "15 steps" in text

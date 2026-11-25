@@ -130,7 +130,7 @@ def test_docs_links_exist() -> None:
 def test_make_targets_named_in_readme_exist() -> None:
     makefile = read("Makefile")
     targets = set(re.findall(r"`make (\w+)`", read("README.md")))
-    assert targets == {"setup", "check"}
+    assert targets == {"setup", "check", "demo"}
     for target in targets:
         assert re.search(rf"^{target}:", makefile, re.MULTILINE), target
 

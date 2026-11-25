@@ -80,6 +80,54 @@ def compare(
     return problems
 
 
+def phrases(
+    batches: Sequence[int],
+    raw_rows: int,
+    core_rows: int,
+    period: str,
+    difference: str,
+    steps: int,
+    statements: int,
+) -> list[str]:
+    listed = ", ".join(str(n) for n in batches)
+    return [
+        f"The demo loads {core_rows} journal lines in {len(batches)} batches ({listed})",
+        f"After a forced reload RAW holds {raw_rows} rows and CORE keeps {core_rows}",
+        f"leaves {period} out of balance by {difference}",
+        f"The plan has {steps} steps and {statements} statements",
+    ]
+
+
+def missing(readme: str, wanted: Sequence[str]) -> list[str]:
+    return [f"README does not say: {p}" for p in wanted if p not in readme]
+
+
+def fresh_phrases() -> list[str]:
+    sys.path.insert(0, str(ROOT / "demo"))
+    import report
+    import run_local
+
+    from ledgersnow.proof.names import make_names
+    from ledgersnow.proof.plan import build_steps, prepare_data
+
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as name:
+        base = Path(name)
+        clean = run_local.collect(base / "clean", planted=False)
+        planted = run_local.collect(base / "planted", planted=True)
+        data = prepare_data(base / "proof", parquet=True, folder="<DATA_DIR>")
+    steps = build_steps(make_names("0A1B2C3D"), data, "<PACKAGE_DIR>")
+    last = planted.periods[-1]
+    return phrases(
+        [b.rows_loaded for b in clean.batches],
+        clean.forced_raw_rows,
+        clean.core_rows,
+        last.period,
+        report.cents(last.debit_cents - last.credit_cents),
+        len(steps),
+        sum(len(s.statements) for s in steps),
+    )
+
+
 def main(argv: Sequence[str]) -> int:
     if list(argv) != ["--check"]:
         print("usage: reproduce_readme.py --check")
@@ -92,11 +140,16 @@ def main(argv: Sequence[str]) -> int:
     benchmark_md = (ROOT / "docs" / "benchmark.md").read_text(encoding="utf-8")
     wanted = [(s, m) for s in ("small", "medium", "large") for m in (12, 36)]
     problems = compare(fresh_ratios(wanted), readme, benchmark_md, versions)
+    extra = fresh_phrases()
+    problems += missing(readme, extra)
     for problem in problems:
         print(problem)
     if problems:
         return 1
-    print(f"readme numbers ok: {len(wanted)} dataset rows and the migration list")
+    print(
+        f"readme numbers ok: {len(wanted)} dataset rows, the migration list "
+        f"and {len(extra)} demo and proof numbers"
+    )
     return 0
 
 

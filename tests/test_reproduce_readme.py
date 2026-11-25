@@ -88,3 +88,44 @@ def test_fresh_ratios_work_folder_is_inside_the_scratch_folder(
     monkeypatch.setattr(script.tempfile, "TemporaryDirectory", spy)
     assert script.fresh_ratios([]) == {}
     assert seen == [str(tmp_path / "tmp")]
+
+
+PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 15, 183)
+
+
+def test_phrases_are_exact_sentences() -> None:
+    script = load()
+    assert script.phrases(*PHRASE_ARGS) == [
+        "The demo loads 304 journal lines in 3 batches (78, 96, 130)",
+        "After a forced reload RAW holds 382 rows and CORE keeps 304",
+        "leaves 2025-03 out of balance by 123.45",
+        "The plan has 15 steps and 183 statements",
+    ]
+
+
+def test_matching_phrases_give_no_problem() -> None:
+    script = load()
+    wanted = script.phrases(*PHRASE_ARGS)
+    assert script.missing(" ".join(wanted), wanted) == []
+
+
+def test_each_wrong_demo_number_is_reported() -> None:
+    script = load()
+    wanted = script.phrases(*PHRASE_ARGS)
+    readme = " ".join(wanted)
+    for old, new in [
+        ("304 journal", "305 journal"),
+        ("382", "383"),
+        ("123.45", "123.46"),
+        ("183", "184"),
+    ]:
+        found = script.missing(readme.replace(old, new), wanted)
+        assert len(found) >= 1
+        assert all(line.startswith("README does not say: ") for line in found)
+    assert script.missing("", wanted) == [f"README does not say: {p}" for p in wanted]
+
+
+def test_the_readme_says_the_fresh_demo_and_proof_numbers() -> None:
+    script = load()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert script.missing(readme, script.fresh_phrases()) == []
