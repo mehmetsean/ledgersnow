@@ -1,0 +1,339 @@
+import os
+from pathlib import Path
+
+import pytest
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
+from ledgersnow.sqlcheck import (
+    MAX_FILE_BYTES,
+    check_file,
+    check_statement,
+    check_text,
+    kind_of,
+    main,
+)
+
+GOOD = {
+    "stream": "CREATE OR REPLACE STREAM RAW.s ON TABLE RAW.t",
+    "stream_append": "CREATE STREAM IF NOT EXISTS RAW.s2 ON TABLE RAW.t APPEND_ONLY = TRUE",
+    "stream_clone": "CREATE STREAM RAW.s3 CLONE RAW.s",
+    "task_root": (
+        "CREATE OR REPLACE TASK META.root WAREHOUSE = WH SCHEDULE = '5 MINUTE' "
+        "WHEN SYSTEM$STREAM_HAS_DATA('RAW.s') AS CALL META.p()"
+    ),
+    "task_child": "CREATE TASK META.child WAREHOUSE = WH AFTER META.root AS CALL META.q()",
+    "dynamic_table": (
+        "CREATE OR REPLACE DYNAMIC TABLE MART.dt TARGET_LAG = '1 minute' "
+        "WAREHOUSE = WH REFRESH_MODE = INCREMENTAL AS SELECT period FROM CORE.t"
+    ),
+    "dynamic_downstream": (
+        "CREATE DYNAMIC TABLE MART.dt TARGET_LAG = DOWNSTREAM WAREHOUSE = WH "
+        "AS SELECT 1"
+    ),
+    "masking": (
+        "CREATE OR REPLACE MASKING POLICY SECURITY.m AS (val VARCHAR) "
+        "RETURNS VARCHAR -> CASE WHEN IS_ROLE_IN_SESSION('A') THEN val ELSE '*' END"
+    ),
+    "masking_typed": (
+        "CREATE MASKING POLICY SECURITY.m AS (val VARCHAR(20), r VARCHAR) "
+        "RETURNS VARCHAR(20) -> val"
+    ),
+    "row_access": (
+        "CREATE OR REPLACE ROW ACCESS POLICY SECURITY.rap AS (src VARCHAR) "
+        "RETURNS BOOLEAN -> EXISTS (SELECT 1 FROM SECURITY.m WHERE r = CURRENT_ROLE())"
+    ),
+    "pipe": (
+        "CREATE OR REPLACE PIPE RAW.p AUTO_INGEST = FALSE AS COPY INTO RAW.t "
+        "FROM @RAW.st FILE_FORMAT = (FORMAT_NAME = 'RAW.ff')"
+    ),
+    "resource_monitor": (
+        "CREATE OR REPLACE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 TRIGGERS "
+        "ON 50 PERCENT DO NOTIFY ON 90 PERCENT DO SUSPEND "
+        "ON 100 PERCENT DO SUSPEND_IMMEDIATE"
+    ),
+    "role": "CREATE ROLE IF NOT EXISTS loader",
+    "alter_task": "ALTER TASK META.root RESUME",
+    "alter_task_set": "ALTER TASK META.root SET WAREHOUSE = WH2",
+    "alter_mask": (
+        "ALTER TABLE CORE.t MODIFY COLUMN memo SET MASKING POLICY SECURITY.m"
+    ),
+    "alter_rap": "ALTER TABLE CORE.t ADD ROW ACCESS POLICY SECURITY.rap ON (a, b)",
+    "alter_rap_drop": "ALTER TABLE CORE.t DROP ROW ACCESS POLICY SECURITY.rap",
+    "alter_table_plain": "ALTER TABLE CORE.t ADD COLUMN x VARCHAR",
+    "table": "CREATE TABLE IF NOT EXISTS CORE.t (a VARCHAR, b NUMBER(18,0))",
+    "schema": "CREATE SCHEMA IF NOT EXISTS RAW",
+    "warehouse": "CREATE WAREHOUSE IF NOT EXISTS wh WITH WAREHOUSE_SIZE = XSMALL",
+    "grant": "GRANT USAGE ON SCHEMA RAW TO ROLE loader",
+}
+
+
+@pytest.mark.parametrize("name", sorted(GOOD))
+def test_good_statement_has_no_findings(name: str) -> None:
+    assert check_statement(GOOD[name]) == []
+
+
+BAD = [
+    (
+        "CREATE STREAM RAW.s",
+        "CREATE STREAM",
+        "stream has no source object (expected ON TABLE name)",
+    ),
+    (
+        "CREATE TASK META.t WAREHOUSE = WH SCHEDULE = '5 MINUTE' AS CALL META.p()",
+        "CREATE TASK",
+        "root task has no WHEN condition",
+    ),
+    (
+        "CREATE TASK META.c WAREHOUSE = WH SCHEDULE = '5 MINUTE' AFTER META.r "
+        "WHEN X AS CALL META.p()",
+        "CREATE TASK",
+        "task has SCHEDULE and AFTER (only the root task has a schedule)",
+    ),
+    (
+        "CREATE TASK META.c WAREHOUSE = WH AS CALL META.p()",
+        "CREATE TASK",
+        "task has neither SCHEDULE nor AFTER",
+    ),
+    (
+        "CREATE TASK META.c WAREHOUSE = WH AFTER META.r",
+        "CREATE TASK",
+        "task has no AS body",
+    ),
+    (
+        "CREATE DYNAMIC TABLE MART.d TARGET_LAG = '59 seconds' WAREHOUSE = WH AS SELECT 1",
+        "CREATE DYNAMIC TABLE",
+        "TARGET_LAG is below 60 seconds",
+    ),
+    (
+        "CREATE DYNAMIC TABLE MART.d WAREHOUSE = WH AS SELECT 1",
+        "CREATE DYNAMIC TABLE",
+        "dynamic table has no TARGET_LAG",
+    ),
+    (
+        "CREATE DYNAMIC TABLE MART.d TARGET_LAG = 'soon' WAREHOUSE = WH AS SELECT 1",
+        "CREATE DYNAMIC TABLE",
+        "TARGET_LAG is not a lag string or DOWNSTREAM",
+    ),
+    (
+        "CREATE DYNAMIC TABLE MART.d TARGET_LAG = '2 minutes' AS SELECT 1",
+        "CREATE DYNAMIC TABLE",
+        "dynamic table has no WAREHOUSE",
+    ),
+    (
+        "CREATE DYNAMIC TABLE MART.d TARGET_LAG = '2 minutes' WAREHOUSE = WH",
+        "CREATE DYNAMIC TABLE",
+        "dynamic table has no AS query",
+    ),
+    (
+        "CREATE MASKING POLICY SECURITY.m AS (v VARCHAR) RETURNS NUMBER -> 1",
+        "CREATE MASKING POLICY",
+        "masking policy return type differs from the first argument type",
+    ),
+    (
+        "CREATE MASKING POLICY SECURITY.m AS (v VARCHAR(20)) RETURNS VARCHAR -> v",
+        "CREATE MASKING POLICY",
+        "masking policy return type differs from the first argument type",
+    ),
+    (
+        "CREATE MASKING POLICY SECURITY.m AS v RETURNS VARCHAR -> v",
+        "CREATE MASKING POLICY",
+        "masking policy header not recognized (AS (arg TYPE) RETURNS TYPE ->)",
+    ),
+    (
+        "CREATE ROW ACCESS POLICY SECURITY.r AS (s VARCHAR) RETURNS VARCHAR -> s",
+        "CREATE ROW ACCESS POLICY",
+        "row access policy must have AS (args) RETURNS BOOLEAN ->",
+    ),
+    (
+        "CREATE PIPE RAW.p AUTO_INGEST = FALSE",
+        "CREATE PIPE",
+        "pipe has no AS COPY INTO statement",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "resource monitor has no CREDIT_QUOTA",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5",
+        "CREATE RESOURCE MONITOR",
+        "resource monitor has no trigger (ON n PERCENT DO action)",
+    ),
+    (
+        "CREATE ROLE a b",
+        "CREATE ROLE",
+        "role statement must be CREATE ROLE name",
+    ),
+    (
+        "ALTER TASK META.t",
+        "ALTER TASK",
+        "alter task must end in RESUME, SUSPEND, REFRESH or SET, UNSET, MODIFY",
+    ),
+    (
+        "ALTER TABLE CORE.t SET MASKING POLICY SECURITY.m",
+        "ALTER TABLE POLICY",
+        "alter table policy statement not recognized",
+    ),
+]
+
+
+@pytest.mark.parametrize("statement, kind, message", BAD)
+def test_bad_statement_has_exact_finding(
+    statement: str, kind: str, message: str
+) -> None:
+    assert check_statement(statement) == [(kind, message)]
+
+
+def test_unknown_command_is_not_passed_silently() -> None:
+    findings = check_statement("CREATE ALERT a SCHEDULE = '1 minute' AS SELECT 1")
+    assert findings == [
+        ("CREATE", "generic command in sqlglot and no rule covers this kind")
+    ]
+
+
+def test_parse_error_is_a_finding() -> None:
+    findings = check_statement("SELECT FROM WHERE")
+    assert len(findings) == 1
+    assert findings[0][0] == "SELECT"
+    assert findings[0][1].startswith("parse error: ")
+
+
+def test_kind_of() -> None:
+    assert (
+        kind_of("-- c\ncreate or replace transient table x (a int)") == "CREATE TABLE"
+    )
+    assert kind_of("CREATE SECURE VIEW v AS SELECT 1") == "CREATE VIEW"
+    assert kind_of("grant usage on schema a to role b") == "GRANT"
+    assert kind_of("") == ""
+
+
+# sqlglot results
+SQLGLOT_RESULT = {
+    "stream": "command",
+    "task": "command",
+    "dynamic_table": "parsed",
+    "masking": "command",
+    "pipe": "command",
+    "resource_monitor": "command",
+    "role": "command",
+    "alter_task": "command",
+    "alter_mask": "command",
+    "alter_rap": "command",
+    "warehouse": "parsed",
+    "table": "parsed",
+    "grant": "parsed",
+}
+
+
+def sqlglot_result(statement: str) -> str:
+    try:
+        tree = sqlglot.parse_one(statement, read="snowflake")
+    except SqlglotError:
+        return "error"
+    return "command" if isinstance(tree, exp.Command) else "parsed"
+
+
+@pytest.mark.parametrize("name", sorted(SQLGLOT_RESULT))
+def test_sqlglot_result_by_kind(name: str) -> None:
+    sample = GOOD["task_root" if name == "task" else name]
+    assert sqlglot_result(sample) == SQLGLOT_RESULT[name]
+
+
+def test_sqlglot_cannot_parse_row_access_policy() -> None:
+    assert sqlglot_result(GOOD["row_access"]) == "error"
+
+
+def test_check_text_numbers_statements_from_one() -> None:
+    text = "SELECT 1; CREATE STREAM RAW.s; SELECT 2"
+    findings = check_text(text, "f.sql")
+    assert [(f.file, f.statement_no, f.kind) for f in findings] == [
+        ("f.sql", 2, "CREATE STREAM")
+    ]
+
+
+def test_check_file_good(tmp_path: Path) -> None:
+    path = tmp_path / "a.sql"
+    path.write_text("CREATE SCHEMA IF NOT EXISTS RAW;\n", encoding="utf-8")
+    assert check_file(path) == []
+
+
+def test_check_file_missing(tmp_path: Path) -> None:
+    findings = check_file(tmp_path / "none.sql")
+    assert len(findings) == 1
+    assert findings[0].message.startswith("cannot read file: ")
+
+
+def test_check_file_directory(tmp_path: Path) -> None:
+    folder = tmp_path / "d.sql"
+    folder.mkdir()
+    assert check_file(folder)[0].message == "not a regular file"
+
+
+def test_check_file_symlink(tmp_path: Path) -> None:
+    target = tmp_path / "real.sql"
+    target.write_text("SELECT 1", encoding="utf-8")
+    link = tmp_path / "link.sql"
+    os.symlink(target, link)
+    assert check_file(link)[0].message == "not a regular file"
+
+
+def test_check_file_not_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "a.sql"
+    path.write_bytes(b"SELECT '\xff'")
+    assert check_file(path)[0].message == "file is not valid UTF-8"
+
+
+def test_check_file_size_limit(tmp_path: Path) -> None:
+    ok = tmp_path / "ok.sql"
+    ok.write_bytes(b"SELECT 1;" + b" " * (MAX_FILE_BYTES - 9))
+    assert check_file(ok) == []
+    big = tmp_path / "big.sql"
+    big.write_bytes(b"SELECT 1;" + b" " * (MAX_FILE_BYTES - 8))
+    assert check_file(big)[0].message == f"file is larger than {MAX_FILE_BYTES} bytes"
+
+
+def test_check_file_unreadable(tmp_path: Path) -> None:
+    path = tmp_path / "a.sql"
+    path.write_text("SELECT 1", encoding="utf-8")
+    path.chmod(0)
+    try:
+        findings = check_file(path)
+    finally:
+        path.chmod(0o600)
+    if os.geteuid() != 0:
+        assert findings[0].message.startswith("cannot read file: ")
+
+
+def test_main_ok(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "a.sql").write_text("SELECT 1", encoding="utf-8")
+    assert main([str(tmp_path)]) == 0
+    assert capsys.readouterr().out == "sql text check ok: 1 file(s)\n"
+
+
+def test_main_finding(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "a.sql"
+    path.write_text("CREATE STREAM RAW.s", encoding="utf-8")
+    assert main([str(path)]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (
+        f"{path}:1: CREATE STREAM: stream has no source object (expected ON TABLE name)"
+    )
+    assert out[1] == "1 finding(s) in 1 file(s)"
+
+
+def test_main_no_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([str(tmp_path)]) == 1
+    assert capsys.readouterr().out == "no sql files found\n"
+
+
+def test_main_escapes_file_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "a\nb.sql"
+    path.write_text("CREATE STREAM RAW.s", encoding="utf-8")
+    assert main([str(path)]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert "a\\nb.sql" in out[0]
+    assert len(out) == 2

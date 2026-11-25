@@ -1,0 +1,16 @@
+# Third-party notices
+
+Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, ruff, mypy. The build tool hatchling (1.33.0) builds the package. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
+
+- duckdb 2.0.1: MIT (metadata gives the license as a classifier)
+- sqlglot 30.35.0: MIT
+- pytest 9.2.0: MIT
+- pytest-cov 7.1.0: MIT
+- pytest-xdist 3.8.0: MIT
+- hypothesis 6.170.17: MPL-2.0
+- ruff 0.17.6: MIT
+- mypy 2.4.1: MIT
+
+hatchling is the build backend and is not installed in the check environment. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.
+
+synthbiz, pinned to commit 5ce1ee1 (tag v0.3.0, own repo, all rights reserved), is a runtime dependency that supplies the table and column names, and generates the input data in tests.

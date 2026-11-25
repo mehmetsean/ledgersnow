@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ledgersnow"
+dynamic = ["version"]
+description = "A small Snowflake project for finance ledger data, with a DuckDB stand-in for local tests."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
+dependencies = [
+    "duckdb==2.0.1",
+    "sqlglot==30.35.0",
+    "synthbiz @ git+https://github.com/mehmetsean/synthbiz@5ce1ee1e0b555e52c168f271303bb99308a3eaa7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-xdist==3.8.0",
+    "hypothesis==6.170.17",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.version]
+path = "src/ledgersnow/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ledgersnow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-n 2 --cov=ledgersnow --cov-branch --cov-fail-under=90 --cov-report=term-missing"
+
+[tool.ruff]
+line-length = 88
+extend-exclude = ["docs", "*.md"]
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = "synthbiz.*"
+ignore_missing_imports = true
