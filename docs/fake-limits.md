@@ -2,15 +2,15 @@
 
 Nothing in this repo has run on Snowflake. Each row below says what kind of check is planned or built for a feature. The labels are: "ran locally" (code ran on this machine, on DuckDB for SQL that DuckDB can run), "checked as text" (a parser or a rule read the SQL and nothing executed it) and "written, linted, not run yet" (no local tool can run it).
 
-The column "Built" says whether the row exists in the code today. Only the first row and the clustering row (rewrite only) are built. Every other row is planned, and the wording of its local status is a plan.
+The column "Built" says whether the row exists in the code today. Built rows: the first row, the clustering row (rewrite only), the stages, file formats and COPY INTO row, and the pipe row. Every other row is planned, and the wording of its local status is a plan.
 
 | Feature | Built | Local status | How it is tested instead |
 | --- | --- | --- | --- |
 | Schemas, tables with Snowflake types | yes | Ran locally on DuckDB after translation (`dialect.py`) | Column names and types compared with synthbiz, see `tests/test_sql_files.py` |
 | Window functions, QUALIFY, aggregates, views | no | Planned to run locally on DuckDB after translation | Result checks against hand-derived values |
 | MERGE | no | Planned to run locally (DuckDB supports MERGE INTO) | Result checks; dialect differences listed in `dialect.py` |
-| Stages, file formats, COPY INTO | no | Planned to be modeled: the harness reads the files with DuckDB and applies the documented load-metadata rule with an injected clock | Unit and property tests of the model; the SQL text is checked. The model is our reading of the docs, not Snowflake |
-| Pipes | no | Not run | SQL text checked; "written, linted, not run yet" |
+| Stages, file formats, COPY INTO | yes | Ran locally as a model (`fake_copy.py`): DuckDB reads the files and the code applies the load-metadata rule below, with an injected clock. The `CREATE STAGE`, `CREATE FILE FORMAT` and `COPY INTO` statements themselves are checked as text only | Unit and property tests of the model, a run on synthbiz CSV and Parquet output; the SQL text is checked. The model is our reading of the docs, not Snowflake |
+| Pipes | yes | Not run | SQL text checked (`sql/migrations/V004__journal_lines_pipe.sql`); written, linted, not run yet |
 | Streams (standard, append-only) | no | Not run. A small Python model of the documented rules is planned | SQL text checked; model tests are labeled as a model |
 | Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | no | Not run | A structural check of the DDL; "written, linted, not run yet" |
 | Dynamic tables | no | The query body is planned to run as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior are not run | DDL checked for required clauses and a lag of at least 60 seconds |
@@ -21,6 +21,26 @@ The column "Built" says whether the row exists in the code today. Only the first
 | Clustering keys | rewrite only | The key is removed in translation (`dialect.py`, tested with a hand-written statement) | Text check; no performance claim |
 | Snowpark stored procedure and UDF code | no | Planned to run through Snowpark local testing mode with the DataFrame API only | Registration SQL checked as text |
 | Anything on a real warehouse (credits, latency, refresh timing) | no | Not run | A proof script that the owner runs by hand is planned |
+
+## What the COPY model does
+
+`copy_into` in `fake_copy.py` is our reading of the Snowflake documentation, not Snowflake. Rules, each with a test:
+
+- A staged file has a name, a SHA-256 of its bytes and a staging time. `FakeStage.put` copies a file into the stage folder and always overwrites a file of the same name, as if `OVERWRITE = TRUE` was set. The staging time is the injected clock.
+- A file is skipped as loaded when the table has a load record with the same file name and checksum that is at most 64 days old. A file with new content under an old name has a new checksum, so it loads again.
+- A file with no such record that was staged more than 64 days ago has an unknown status. It is skipped and counted as uncertain, unless `load_uncertain` or `force` is set.
+- `force` loads every matched file, whatever the history says. Rows are duplicated.
+- The `pattern` is a regular expression that must match the whole file name.
+- All matched files load in one transaction. If one file fails (wrong columns, a value that does not convert), no rows and no load records of that call stay. This follows the `ABORT_STATEMENT` default.
+- The format comes from the file suffix: `.csv` uses `LEDGER_CSV`, `.parquet` uses `LEDGER_PARQUET`. Both names are created in `V003__stage_and_file_formats.sql`, and a test compares them with the Python names.
+- The column names of a file must equal the names in `schema.py`, in the same order, for CSV and for Parquet. Real Snowflake loads CSV by position and needs `MATCH_BY_COLUMN_NAME` for Parquet. The model is stricter on purpose.
+- An empty CSV field loads as NULL (the file format sets `NULL_IF = ('')`). An empty string inside a Parquet file loads as an empty string.
+- Load columns are filled: `_batch_id` from the argument, `_file_name`, `_file_row_number` (1 based, in file order) and `_loaded_at` (the injected clock, as UTC).
+- The load history lives in the table `META.load_history`, created by the model on first use. Snowflake keeps this metadata itself. The table exists only in the fake.
+
+Not modeled: compression, `ON_ERROR` values other than the abort default, `PURGE`, `VALIDATION_MODE`, pipe load metadata (14 days in the documentation), the rule that a pipe and a bulk COPY should not load the same files, and transformations in the COPY statement. The model reads the files with DuckDB, so DuckDB's CSV and Parquet rules apply, not Snowflake's.
+
+The second layer of reload safety (a MERGE into `CORE` on the primary key) is planned and not built, so today a forced reload duplicates rows in `RAW`, and a test shows it.
 
 ## What `dialect.py` does today
 
@@ -47,7 +67,7 @@ Checked with sqlglot 30.35.0, Snowflake dialect, by `tests/test_sqlcheck.py` (`t
 | CREATE ROLE | Command | Regex rule: `CREATE ROLE name` |
 | ALTER TASK | Command | Regex rule: `RESUME`, `SUSPEND`, `REFRESH` or a `SET`, `UNSET`, `MODIFY` form |
 | ALTER TABLE ... POLICY | Command | Regex rule: the masking set and unset, row access add and drop forms |
-| CREATE WAREHOUSE, STAGE, FILE FORMAT, TABLE, SCHEMA, GRANT, COPY | Parsed | Parse only |
+| CREATE WAREHOUSE, STAGE, FILE FORMAT, TABLE, SCHEMA, GRANT, COPY (including the transforming form with `METADATA$FILENAME` used in `sql/load/copy_journal_lines.sql`) | Parsed | Parse only |
 
 A statement that sqlglot returns as a generic command and that no rule covers is reported as a finding, so no statement passes unchecked. The regex rules read normalized text (comments removed, upper case, single spaces). They check the clauses named above and nothing else: a statement can pass the rule and still fail on Snowflake.
 

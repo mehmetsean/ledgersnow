@@ -133,12 +133,12 @@ def test_readme_command_prints_both_versions() -> None:
         text=True,
         check=True,
     )
-    assert result.stdout == "[1, 2]\n"
+    assert result.stdout == "[1, 2, 3, 4]\n"
 
 
 def test_migrations_apply_as_the_readme_says() -> None:
     conn = duckdb.connect()
-    assert apply(conn, load_migrations(ROOT / "sql" / "migrations")) == [1, 2]
+    assert apply(conn, load_migrations(ROOT / "sql" / "migrations")) == [1, 2, 3, 4]
 
 
 def test_no_future_tense_in_public_docs() -> None:

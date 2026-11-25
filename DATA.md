@@ -8,7 +8,7 @@ Check the tag: `gh api repos/mehmetsean/synthbiz/git/refs/tags/v0.3.0 -q '.objec
 
 Check the pin: `tests/test_docs.py` compares the commit in this file with pyproject.toml and with the installed synthbiz. By hand: `grep synthbiz pyproject.toml` shows the same commit hash.
 
-Table and column names come from `synthbiz.schema` at the pinned commit (`src/ledgersnow/schema.py`). `tests/test_schema.py` compares them with the header row of the CSV files that synthbiz writes, and `tests/test_sql_files.py` compares them with the columns of the landing and core tables created by the migrations. The Parquet column names are not compared yet.
+Table and column names come from `synthbiz.schema` at the pinned commit (`src/ledgersnow/schema.py`). `tests/test_schema.py` compares them with the header row of the CSV files that synthbiz writes, and `tests/test_sql_files.py` compares them with the columns of the landing and core tables created by the migrations. The Parquet column names are compared the same way, and `fake_copy.py` refuses a CSV or Parquet file whose columns differ from them.
 
 No real ledger, bank or company data is used or stored. Any example file is planned to carry the same all rights reserved notice as the code.
 
