@@ -85,6 +85,8 @@ def compare(
 
 
 TIME_NOTE = "a rerun can show the full rebuild as faster than the incremental path"
+SIZE_NOTE = "input size ratio by construction"
+ONE_NOTE = "The time ratio at that set was about 1.0"
 RANGE_CLAIM = re.compile(r"between \d+(?:\.\d+)? and \d+(?:\.\d+)? (?:times|across)")
 
 
@@ -93,6 +95,9 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
     for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
         if TIME_NOTE not in text:
             problems.append(f"{label} does not say: {TIME_NOTE}")
+        for note in (SIZE_NOTE, ONE_NOTE):
+            if note not in text:
+                problems.append(f"{label} does not say: {note}")
         if RANGE_CLAIM.search(text):
             problems.append(f"{label} claims a range for the time ratio")
         if "larger for the larger sets" in text:

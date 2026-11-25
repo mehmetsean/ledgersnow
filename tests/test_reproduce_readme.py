@@ -23,7 +23,10 @@ TABLE = (
     "| medium | 12 | 3618 | 338 | 1 | 2 | 1.2 | 10.7 | 10.8 |\n"
 )
 FRESH = {("medium", 12): (3618, 338, 10.7, 10.8)}
-NOTE = "a rerun can show the full rebuild as faster than the incremental path"
+TIME = "a rerun can show the full rebuild as faster than the incremental path"
+SIZE = "input size ratio by construction"
+ONE = "The time ratio at that set was about 1.0"
+NOTE = f"{TIME} {SIZE} {ONE}"
 
 
 def test_matching_numbers_give_no_problem() -> None:
@@ -47,17 +50,33 @@ def test_each_wrong_number_is_reported() -> None:
         "benchmark.md row ('medium', 12): expected ['3618', '338', '10.7', '10.8'], "
         "found ['3618', '339', '10.7', '10.8']",
         "README does not say: 10.7 times as many input rows",
-        f"README does not say: {NOTE}",
-        f"benchmark.md does not say: {NOTE}",
+        *[f"README does not say: {x}" for x in (TIME, SIZE, ONE)],
+        *[f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)],
         "README does not show the migration list `[1, 2]`",
+    ]
+
+
+def test_the_size_ratio_and_one_point_zero_notes_are_required() -> None:
+    script = load()
+    only_time = script.time_problems(TIME, NOTE)
+    assert only_time == [
+        f"README does not say: {SIZE}",
+        f"README does not say: {ONE}",
+    ]
+    assert script.time_problems(f"{NOTE}".replace(SIZE, "x"), NOTE) == [
+        f"README does not say: {SIZE}"
     ]
 
 
 def test_the_time_ratio_note_is_required_and_a_range_is_refused() -> None:
     script = load()
     assert script.time_problems(NOTE, NOTE) == []
-    assert script.time_problems("", NOTE) == [f"README does not say: {NOTE}"]
-    assert script.time_problems(NOTE, "") == [f"benchmark.md does not say: {NOTE}"]
+    assert script.time_problems("", NOTE) == [
+        f"README does not say: {x}" for x in (TIME, SIZE, ONE)
+    ]
+    assert script.time_problems(NOTE, "") == [
+        f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)
+    ]
     for claim in (
         "between 1.0 and 3.3 times as long",
         "between 1 and 3 across the six sets",
