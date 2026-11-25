@@ -14,3 +14,4 @@
 - Change capture: stream model, migrations V005 to V008 (streams, star schema views, dynamic table, task graph), the MERGE into `CORE` with the dedup rule, a trial balance snapshot, and task graph rules in the SQL text check.
 - `scripts/reproduce_readme.py --check`, run by `make check`, recomputes the row ratios and the migration list shown in the README and docs/benchmark.md.
 - Benchmark of a full rebuild against the incremental merge, with an equality check before any number is printed.
+- Snowpark Python procedure and function (local testing mode only), migrations V009 and V010, the JSON copy of the chart of accounts with rewrites for `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN`, and a text rule for Python routine registration.

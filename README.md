@@ -1,6 +1,6 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, eight migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table and a task graph), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, and a benchmark of a full rebuild against the incremental merge. The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Snowpark code, policies, roles, the release script, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
+Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, ten migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table, a task graph, a result table and a JSON copy of the chart of accounts), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python stored procedure and one Snowpark Python function (run only in Snowpark local testing mode), and a JSON copy of the chart of accounts read with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN` (run only on DuckDB). The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Policies, roles, the release script, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
 
 Each feature is planned to carry one of three labels:
 
@@ -17,7 +17,7 @@ Not affiliated with Snowflake Inc.
 1. Install: `make setup`
 2. Run all checks: `make check`
 
-`make check` runs ruff, `mypy --strict` on `src`, `tests` and `benchmarks`, a check for dash characters, the SQL text check on every file under `sql/`, `scripts/reproduce_readme.py --check` (it recomputes the row ratios and the migration list that this README and docs/benchmark.md show), and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The test run generates a small synthbiz dataset, writes it as CSV and as Parquet (the Parquet files need pyarrow, a dev dependency), and compares the column names of both with `src/ledgersnow/schema.py`. It also loads every table through the COPY model and compares the row counts with the generated data.
+`make check` runs ruff, `mypy --strict` on `src`, `tests` and `benchmarks`, a check for dash characters, the SQL text check on every file under `sql/`, `scripts/reproduce_readme.py --check` (it recomputes the row ratios and the migration list that this README and docs/benchmark.md show), and pytest with coverage (at least 90 percent, branch coverage on). `make setup` installs synthbiz from a pinned commit of the sibling repo (see [DATA.md](DATA.md)), so it needs read access to that repo. The private CI path relies on uv being preinstalled on the runner. The public CI job installs synthbiz from its git URL, so synthbiz must be public before this repo goes public. The dev extra installs `snowflake-snowpark-python[localtest]`, and the Snowpark tests skip with a message if it is missing. The test run generates a small synthbiz dataset, writes it as CSV and as Parquet (the Parquet files need pyarrow, a dev dependency), and compares the column names of both with `src/ledgersnow/schema.py`. It also loads every table through the COPY model and compares the row counts with the generated data.
 
 The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 
@@ -25,7 +25,13 @@ The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 .venv/bin/python -c "import duckdb; from pathlib import Path; from ledgersnow.migrate import apply, load_migrations; print(apply(duckdb.connect(), load_migrations(Path('sql/migrations'))))"
 ```
 
-It prints `[1, 2, 3, 4, 5, 6, 7, 8]`.
+It prints `[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]`.
+
+To run the Snowpark and JSON tests (local testing mode and DuckDB, not Snowflake):
+
+```
+.venv/bin/pytest tests/test_snowpark.py tests/test_snowpark_sql.py tests/test_semi.py --no-cov
+```
 
 To run the benchmark (DuckDB on this machine, not Snowflake):
 
@@ -40,6 +46,8 @@ It compares both final tables first and prints the timings only if they match. F
 - DuckDB is not Snowflake. Types, functions, NULL and collation edge cases and identifier case rules can differ. The translation list covers only what the migrations use.
 - A passing text check means a parser or a regex rule found no problem. It does not mean Snowflake accepts the statement.
 - The rewrites drop `PRIMARY KEY` clauses, so DuckDB does not enforce those keys, as Snowflake does not. A duplicate key is not caught by the local tables.
+- The Snowpark procedure and function ran only in Snowpark local testing mode. They were never registered or called on Snowflake, and `sql/snowpark/register.sql` is checked as text only. Local testing mode returns sums as floating point numbers, so very large sums are not exact in that mode.
+- The JSON copy ran on DuckDB `JSON` after rewrites in `dialect.py`. How Snowflake stores or flattens a `VARIANT` column was not run.
 - The migration runner works on DuckDB only. A runner for a real account is planned and not built.
 - The COPY INTO model is our reading of the Snowflake documentation, run on DuckDB. It is not Snowflake. [docs/fake-limits.md](docs/fake-limits.md) lists each rule and what is not modeled.
 - The stage, file formats and COPY statements are checked as text only. The pipe definition is written, linted, not run yet.
