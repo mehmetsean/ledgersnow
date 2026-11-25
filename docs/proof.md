@@ -87,7 +87,7 @@ If the teardown has an error, for example because the connection died, the scrip
 
 What the teardown does not cover: SIGKILL, a crash of the Python process, a power or network loss that also stops the script, and a stop before the connection exists (nothing is created by then). For those, run the drop statements by hand with the names printed at the start of the run, or from `--dry-run` with the same token.
 
-Exit codes: 0 when teardown found nothing left, 1 for a usage error, missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error.
+Exit codes: 0 when teardown found nothing left, 1 for a usage error (an unknown flag included), missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error, 130 when the run was interrupted (Ctrl-C, SIGTERM or SIGHUP) and the teardown was clean. An interrupted run still runs the teardown, prints the `left behind` and `drop by hand` lines when they apply, and writes `interrupted` and `left_behind` to `results.json`.
 
 ## Evidence
 

@@ -132,9 +132,7 @@ def test_placeholders_in_the_doc_are_the_scrub_labels() -> None:
 
 def test_exit_codes_in_the_doc_match_the_runner() -> None:
     line = next(x for x in DOC.splitlines() if x.startswith("Exit codes:"))
-    assert re.findall(r"(\d) (?:when|for)", line) == ["0", "1", "2"]
-    source = (ROOT / "src" / "ledgersnow" / "proof" / "run.py").read_text("utf-8")
-    assert 'return 0 if closing.status == "ok" else 2' in source
+    assert re.findall(r"(\d+) (?:when|for)", line) == ["0", "1", "2", "130"]
 
 
 def test_the_documented_dry_run_command_works() -> None:

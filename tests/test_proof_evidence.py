@@ -176,12 +176,20 @@ def one_step() -> StepResult:
 
 def test_results_text_hand_derived() -> None:
     text = results_text(
-        [one_step()], "0A1B2C3D", STAMP, {"2025-01": 7}, Scrubber(LABELS)
+        [one_step()],
+        "0A1B2C3D",
+        STAMP,
+        {"2025-01": 7},
+        Scrubber(LABELS),
+        ["SHOW ROLES: left for bob_the_tester"],
+        True,
     )
     data: dict[str, Any] = json.loads(text)
     assert data["token"] == "0A1B2C3D"
     assert data["started_utc"] == "2026-11-25T10:15:30Z"
     assert data["expected_journal_lines"] == {"2025-01": 7}
+    assert data["interrupted"] is True
+    assert data["left_behind"] == ["SHOW ROLES: left for <USER>"]
     assert "Synthetic data only" in data["notice"]
     assert "All rights reserved" in data["notice"]
     (step,) = data["steps"]
@@ -202,7 +210,9 @@ def test_a_long_error_is_scrubbed_before_it_is_cut() -> None:
     step = StepResult("s", "R", "error", error="x" * 496 + "xy12345")
     rows = (("y" * 198 + "bob_the_tester",),)
     step2 = StepResult("t", "R", "ok", (StatementResult("S", 1, rows),))
-    text = results_text([step, step2], "0A1B2C3D", STAMP, {}, Scrubber(LABELS))
+    text = results_text(
+        [step, step2], "0A1B2C3D", STAMP, {}, Scrubber(LABELS), [], False
+    )
     data = json.loads(text)
     assert data["steps"][0]["error"] == "x" * 496 + "<ACC"
     assert data["steps"][1]["statements"][0]["rows"] == [["y" * 198 + "<U"]]
@@ -210,8 +220,11 @@ def test_a_long_error_is_scrubbed_before_it_is_cut() -> None:
 
 
 def test_results_text_with_no_steps() -> None:
-    data = json.loads(results_text([], "0A1B2C3D", STAMP, {}, Scrubber(LABELS)))
+    text = results_text([], "0A1B2C3D", STAMP, {}, Scrubber(LABELS), [], False)
+    data = json.loads(text)
     assert data["steps"] == []
+    assert data["left_behind"] == []
+    assert data["interrupted"] is False
 
 
 def test_screenshots_text_lists_seven_items() -> None:
