@@ -716,7 +716,7 @@ def fake_connector(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         calls.append(settings)
         return FakeConnection()
 
-    module.connect = connect  # type: ignore[attr-defined]
+    module.__dict__["connect"] = connect
     monkeypatch.setitem(sys.modules, "snowflake.connector", module)
     return calls
 

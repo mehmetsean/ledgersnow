@@ -257,6 +257,22 @@ def test_write_report_creates_and_refuses_to_overwrite(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == "first"
 
 
+def test_failed_write_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = os.fdopen
+
+    def broken(fd: int, mode: str, encoding: str) -> object:
+        handle = real(fd, mode, encoding=encoding)
+        handle.close()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "fdopen", broken)
+    with pytest.raises(OSError, match="disk full"):
+        run_local.write_report(tmp_path / "out", "x")
+    assert list((tmp_path / "out").iterdir()) == []
+
+
 def test_write_report_refuses_links_and_files(tmp_path: Path) -> None:
     real = tmp_path / "real"
     real.mkdir()

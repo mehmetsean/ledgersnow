@@ -30,7 +30,7 @@ LABELS = {"<ACCOUNT>": "xy12345", "<USER>": "bob_the_tester", "<REGION>": "eu-we
 
 
 def test_clean_escapes_and_cuts() -> None:
-    assert clean("a\nb\x00c‮d") == "a\\nb\\x00c\\u202ed"
+    assert clean("a\nb\x00c" + chr(0x202E) + "d") == "a\\nb\\x00c\\u202ed"
     assert clean("x" * 600) == "x" * 500
     assert clean("abcdef", 3) == "abc"
 

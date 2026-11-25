@@ -256,8 +256,12 @@ def write_report(folder: Path, text: str) -> Path:
         fd = os.open(target, flags, 0o644)
     except FileExistsError as err:
         raise DemoError("report.html already exists, nothing was changed") from err
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
     return target
 
 

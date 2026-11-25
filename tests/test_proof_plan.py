@@ -24,6 +24,7 @@ from ledgersnow.proof.plan import (
 )
 from ledgersnow.schema import columns
 from ledgersnow.sqlcheck import check_statement
+from ledgersnow.warehouse import split_journal_lines as real
 
 ROOT = Path(__file__).resolve().parent.parent
 SQL_DIR = ROOT / "sql"
@@ -145,6 +146,16 @@ def test_prepare_data_needs_pyarrow_for_parquet(
     ):
         prepare_data(tmp_path, parquet=True)
     assert not (tmp_path / "source").exists()
+
+
+def test_prepare_data_needs_the_expected_number_of_periods(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        plan, "split_journal_lines", lambda src, out: real(src, out)[:2]
+    )
+    with pytest.raises(PlanError, match="expected 3 periods, found 2"):
+        prepare_data(tmp_path, parquet=False)
 
 
 @pytest.mark.parametrize("bad", ["a'b", "a\\b", "a\nb", "", "a\x00b"])
