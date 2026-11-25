@@ -26,7 +26,8 @@ FRESH = {("medium", 12): (3618, 338, 10.7, 10.8)}
 TIME = "a rerun can show the full rebuild as faster than the incremental path"
 SIZE = "input size ratio by construction"
 ONE = "The time ratio at that set was about 1.0"
-NOTE = f"{TIME} {SIZE} {ONE}"
+OVER = "3618 over 338"
+NOTE = f"{TIME} {SIZE} {ONE} {OVER}"
 
 
 def test_matching_numbers_give_no_problem() -> None:
@@ -50,6 +51,8 @@ def test_each_wrong_number_is_reported() -> None:
         "benchmark.md row ('medium', 12): expected ['3618', '338', '10.7', '10.8'], "
         "found ['3618', '339', '10.7', '10.8']",
         "README does not say: 10.7 times as many input rows",
+        f"README does not say: {OVER}",
+        f"benchmark.md does not say: {OVER}",
         *[f"README does not say: {x}" for x in (TIME, SIZE, ONE)],
         *[f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)],
         "README does not show the migration list `[1, 2]`",
@@ -149,8 +152,8 @@ def test_phrases_are_exact_sentences() -> None:
         "leaves 2025-03 out of balance by 123.45",
         "The plan has 17 steps and 190 statements",
         "not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line "
-        "at the start of each step, the preflight checks, the usage query and "
-        "the teardown",
+        "at the start of each step, and not counting the preflight, usage and "
+        "teardown sections",
         "A second COPY loads no file",
         "the `created_by` column as three roles see it",
     ]

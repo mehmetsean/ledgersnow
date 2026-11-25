@@ -77,6 +77,10 @@ def compare(
             problems.append(f"README does not say: {phrase}")
         elif phrase not in readme.split("\n## ")[0]:
             problems.append(f"README first section does not say: {phrase}")
+        pair = f"{fresh[HEADLINE][0]} over {fresh[HEADLINE][1]}"
+        for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
+            if pair not in text:
+                problems.append(f"{label} does not say: {pair}")
     problems += time_problems(readme, benchmark_md)
     printed = f"`{list(versions)}`"
     if printed not in readme:
@@ -108,8 +112,8 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
 NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
 COUNT_RULE = (
     "not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line "
-    "at the start of each step, the preflight checks, the usage query and "
-    "the teardown"
+    "at the start of each step, and not counting the preflight, usage and "
+    "teardown sections"
 )
 
 
