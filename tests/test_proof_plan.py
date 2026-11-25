@@ -46,7 +46,9 @@ STEP_NAMES = [
     "change_capture",
     "snowpark",
     "security",
-    "release",
+    "time_travel",
+    "clone_policies",
+    "undrop",
 ]
 
 
@@ -205,7 +207,7 @@ def test_step_names_and_roles(steps: list[Step]) -> None:
     assert [s.name for s in steps] == STEP_NAMES
     roles = [s.role for s in steps]
     assert roles[:3] == ["ACCOUNTADMIN"] * 3
-    assert roles[3:] == [NAMES.run_role] * 12
+    assert roles[3:] == [NAMES.run_role] * 14
     assert len({s.name for s in steps}) == len(steps)
 
 
@@ -453,24 +455,28 @@ def test_security_step_uses_each_functional_role_once(steps: list[Step]) -> None
     assert len(attach) == 2
 
 
-def test_release_step_hand_derived(steps: list[Step]) -> None:
-    step = next(s for s in steps if s.name == "release")
+def test_release_split_hand_derived(steps: list[Step]) -> None:
     db = "LEDGERSNOW_PROOF_0A1B2C3D"
-    texts = list(step.statements)
-    assert f"CREATE DATABASE {db}_CLONE CLONE {db}" in texts
-    assert f"CREATE DATABASE {db}_PAST CLONE {db} AT (OFFSET => -10)" in texts
-    assert "SELECT SYSTEM$WAIT(20)" in texts
-    assert f"UNDROP TABLE {db}.META.tt_demo" in texts
-    assert texts.index(f"DROP TABLE {db}.META.tt_demo") + 1 == texts.index(
-        f"UNDROP TABLE {db}.META.tt_demo"
-    )
-    reads = [t for t in texts if "POLICY_REFERENCES" in t]
+    by = {s.name: list(s.statements) for s in steps}
+    travel, clones, undrop = by["time_travel"], by["clone_policies"], by["undrop"]
+    assert "release" not in by
+    assert f"CREATE DATABASE {db}_PAST CLONE {db} AT (OFFSET => -10)" in travel
+    assert "SELECT SYSTEM$WAIT(20)" in travel
+    assert len([t for t in travel if "AT (OFFSET" in t]) == 2
+    assert f"CREATE DATABASE {db}_CLONE CLONE {db}" in clones
+    reads = [t for t in clones if "POLICY_REFERENCES" in t]
     assert len(reads) == 2
     assert f"'{db}_CLONE.CORE.JOURNAL_LINES'" in reads[0]
     assert f"'{db}.CORE.JOURNAL_LINES'" in reads[1]
-    at_reads = [t for t in texts if "AT (OFFSET" in t]
-    assert len(at_reads) == 2
-    assert texts[-1] == f"USE DATABASE {db}"
+    drop, back = f"DROP TABLE {db}.META.tt_demo", f"UNDROP TABLE {db}.META.tt_demo"
+    assert undrop.index(drop) + 1 == undrop.index(back)
+    assert back not in travel + clones
+
+
+def test_every_release_step_sets_its_own_database(steps: list[Step]) -> None:
+    for name in ("time_travel", "clone_policies", "undrop"):
+        step = next(s for s in steps if s.name == name)
+        assert step.statements[0] == f"USE DATABASE {NAMES.database}"
 
 
 def test_every_statement_passes_the_text_rules(steps: list[Step]) -> None:

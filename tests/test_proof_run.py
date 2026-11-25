@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 import types
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from ledgersnow.proof.evidence import NO_SCRUB, StepResult
 from ledgersnow.proof.names import make_names
 from ledgersnow.proof.plan import (
     Step,
+    code_only,
     exists_statements,
     teardown_statements,
     usage_statement,
@@ -280,13 +281,13 @@ def test_dry_run_prints_the_whole_plan(
     assert lines[2] == "-- preflight (ACCOUNTADMIN)"
     assert lines[3] == "SELECT CURRENT_ROLE();"
     heads = [x for x in lines if x.startswith("-- step ")]
-    assert len(heads) == 15
+    assert len(heads) == 17
     assert heads[0] == "-- step resource_monitor (role ACCOUNTADMIN)"
     assert heads[6] == (
         f"-- step dynamic_table_auto (role {NAMES.run_role}, "
         "only if dynamic_table_incremental failed)"
     )
-    assert heads[-1] == f"-- step release (role {NAMES.run_role})"
+    assert heads[-1] == f"-- step undrop (role {NAMES.run_role})"
     assert lines[-4:] == [f"{s};" for s in exists_statements(NAMES)]
     code_lines = [x for x in lines if not x.startswith("--")]
     joined = "\n".join(lines)
@@ -305,11 +306,26 @@ def test_dry_run_prints_the_whole_plan(
 def test_dry_run_header_and_teardown_tail(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--dry-run", "--token", TOKEN, "--no-parquet"], env={}) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len([x for x in lines if x.startswith("-- step ")]) == 14
+    assert len([x for x in lines if x.startswith("-- step ")]) == 16
     start = lines.index("-- teardown (ACCOUNTADMIN, runs in a finally block)")
+    pair = ["USE ROLE ACCOUNTADMIN;", "USE SECONDARY ROLES NONE;"]
     drops = [t for _, t in teardown_statements(NAMES)]
-    assert lines[start + 1 : start + 1 + len(drops)] == [f"{t};" for t in drops]
+    assert lines[start + 1 : start + 3] == pair
+    assert lines[start + 3 : start + 3 + len(drops)] == [f"{t};" for t in drops]
     assert lines[start - 1] == f"{usage_statement(NAMES)};"
+    usage = lines.index("-- usage (ACCOUNTADMIN)")
+    assert lines[usage + 1 : start - 1] == pair
+
+
+def test_dry_run_has_the_reset_after_every_role_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--dry-run", "--token", TOKEN], env={}) == 0
+    lines = capsys.readouterr().out.splitlines()
+    roles = [i for i, x in enumerate(lines) if x.startswith("USE ROLE ")]
+    assert len(roles) == 17 + 4 + 2
+    for at in roles:
+        assert lines[at + 1] == "USE SECONDARY ROLES NONE;"
 
 
 def test_dry_run_random_token(capsys: pytest.CaptureFixture[str]) -> None:
@@ -323,9 +339,24 @@ def test_render_plan_marks_conditional_steps() -> None:
     lines = render_plan(NAMES, steps)
     assert "-- step a (role R1)" in lines
     assert "-- step b (role R2, only if a failed)" in lines
-    assert lines[lines.index("-- step b (role R2, only if a failed)") + 1] == (
-        "USE ROLE R2;"
-    )
+    at = lines.index("-- step b (role R2, only if a failed)")
+    assert lines[at + 1 : at + 4] == [
+        "USE ROLE R2;",
+        "USE SECONDARY ROLES NONE;",
+        "SELECT 2;",
+    ]
+
+
+def test_dry_run_has_secondary_roles_off_after_every_step_role(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--dry-run", "--token", TOKEN], env={}) == 0
+    lines = capsys.readouterr().out.splitlines()
+    heads = [i for i, x in enumerate(lines) if x.startswith("-- step ")]
+    assert len(heads) == 17
+    for at in heads:
+        assert lines[at + 1].startswith("USE ROLE ")
+        assert lines[at + 2] == "USE SECONDARY ROLES NONE;"
 
 
 @pytest.mark.parametrize(
@@ -393,11 +424,11 @@ def test_full_run_writes_scrubbed_evidence(
     out = capsys.readouterr().out
     assert runner.closed
     names = [x for x in out.splitlines() if x.startswith("step ")]
-    assert len(names) == 15
+    assert len(names) == 17
     assert "step dynamic_table_auto: skipped" in names
-    assert "step release: ok" in names
+    assert "step undrop: ok" in names
     assert "teardown: ok" in out
-    assert "steps ok: 15, steps with an error: 0" in out
+    assert "steps ok: 17, steps with an error: 0" in out
     assert runner.log[0] == "SELECT CURRENT_ROLE()"
     assert runner.log[4].startswith("SHOW ROLES LIKE 'LEDGERSNOW_PROOF_")
     drops = [s for s in runner.log if s.startswith("DROP ") and " IF EXISTS " in s]
@@ -406,10 +437,10 @@ def test_full_run_writes_scrubbed_evidence(
     data = evidence_of(tmp_path)
     steps = data["steps"]
     assert [s["name"] for s in steps][-1] == "teardown"
-    assert len(steps) == 16
+    assert len(steps) == 18
     statuses = {s["name"]: s["status"] for s in steps}
     assert statuses["dynamic_table_auto"] == "skipped"
-    assert list(statuses.values()).count("ok") == 15
+    assert list(statuses.values()).count("ok") == 17
     assert data["expected_journal_lines"].keys() == {"2025-01", "2025-02", "2025-03"}
     folder = next((tmp_path / "evidence").iterdir())
     text = "".join(p.read_text("utf-8") for p in folder.iterdir())
@@ -430,8 +461,8 @@ def test_a_failed_step_is_recorded_and_the_run_goes_on(
     assert go(["--yes"], runner, tmp_path) == 0
     out = capsys.readouterr().out
     assert "step change_capture: error" in out
-    assert "step release: ok" in out
-    assert "steps ok: 14, steps with an error: 1" in out
+    assert "step undrop: ok" in out
+    assert "steps ok: 16, steps with an error: 1" in out
     steps = {s["name"]: s for s in evidence_of(tmp_path)["steps"]}
     capture = steps["change_capture"]
     assert capture["status"] == "error"
@@ -537,7 +568,7 @@ def test_teardown_reports_what_is_left() -> None:
     assert NAMES.run_role in left[0]
     clean_result, nothing = teardown(FakeRunner(), NAMES, NO_SCRUB)
     assert (clean_result.status, nothing) == ("ok", [])
-    assert len(clean_result.statements) == 1 + len(teardown_statements(NAMES)) + 4
+    assert len(clean_result.statements) == 2 + len(teardown_statements(NAMES)) + 4
 
 
 def test_teardown_keeps_going_after_errors() -> None:
@@ -787,7 +818,49 @@ def test_when_the_reconnect_fails_the_drop_statements_are_printed(
     drops = [f"  {t};" for _, t in teardown_statements(NAMES)]
     assert lines[start + 1 : start + 1 + len(drops)] == drops
     assert lines[-1] == "teardown: error"
-    assert evidence_of(tmp_path)["steps"][-1]["status"] == "error"
+    steps = evidence_of(tmp_path)["steps"]
+    assert steps[-1]["status"] == "error"
+    assert [s["name"] for s in steps].count("teardown") == 1
+    assert "teardown_retry" not in [s["name"] for s in steps]
+
+
+def full_disk(*args: object) -> Path:
+    raise OSError("disk full")
+
+
+def test_a_failed_save_still_shows_left_behind_and_returns_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run, "save", full_disk)
+    calls: list[int] = []
+
+    def connect(config: Config) -> FakeRunner:
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("down")
+        return Dying()
+
+    assert go_with(connect, tmp_path, ["--yes", "--no-parquet"]) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert "evidence not written: OSError" in out
+    assert any(x.startswith("left behind: ") for x in out)
+    at = out.index("drop by hand as ACCOUNTADMIN, in this order:")
+    assert at < out.index("evidence not written: OSError")
+    assert out[-1] == "teardown: error"
+
+
+def test_a_failed_save_after_a_clean_teardown_returns_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run, "save", full_disk)
+    assert go(["--yes", "--no-parquet"], FakeRunner(), tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "evidence not written: OSError" in out
+    assert "teardown: ok" in out
 
 
 def test_signal_helpers_do_nothing_outside_the_main_thread() -> None:
@@ -844,11 +917,11 @@ def test_a_failed_database_step_skips_every_later_step(
     assert steps["warehouse"] == "ok"
     assert steps["database"] == "error"
     later = [n for n in steps if n not in ("database", "teardown")][3:]
-    assert len(later) == 11
+    assert len(later) == 13
     assert {steps[n] for n in later} == {"skipped"}
     assert steps["teardown"] == "ok"
     assert not any("SYSTEM$WAIT" in s or "COPY INTO" in s for s in runner.log)
-    assert "step release: skipped" in capsys.readouterr().out
+    assert "step undrop: skipped" in capsys.readouterr().out
 
 
 def test_run_step_records_roles_rows_and_the_failing_statement() -> None:
@@ -859,26 +932,40 @@ def test_run_step_records_roles_rows_and_the_failing_statement() -> None:
     assert result.error == "RuntimeError: bad\nthing"
     assert [s.sql for s in result.statements] == [
         "USE ROLE SOME_ROLE",
+        "USE SECONDARY ROLES NONE",
         "SELECT 1",
         "SELECT BIG",
         "BOOM",
     ]
-    big = result.statements[2]
+    big = result.statements[3]
     assert big.row_count == 60
     assert len(big.rows) == 50
-    assert result.statements[3].row_count == 0
+    assert result.statements[4].row_count == 0
     assert "SELECT 2" not in runner.log
 
 
 def test_run_step_ok_and_role_failure() -> None:
     ok = run_step(FakeRunner(), Step("a", "R", ("SELECT 1",)))
-    assert (ok.status, ok.error, len(ok.statements)) == ("ok", None, 2)
+    assert (ok.status, ok.error, len(ok.statements)) == ("ok", None, 3)
     bad = run_step(
         FakeRunner(fail={"USE ROLE": RuntimeError("no role")}),
         Step("a", "R", ("SELECT 1",)),
     )
     assert bad.status == "error"
     assert [s.sql for s in bad.statements] == ["USE ROLE R"]
+
+
+def test_run_step_turns_secondary_roles_off_right_after_the_role() -> None:
+    runner = FakeRunner()
+    run_step(runner, Step("a", "R", ("SELECT 1",)))
+    assert runner.log == ["USE ROLE R", "USE SECONDARY ROLES NONE", "SELECT 1"]
+
+
+def test_a_failed_secondary_roles_statement_stops_the_step() -> None:
+    runner = FakeRunner(fail={"SECONDARY": RuntimeError("no")})
+    result = run_step(runner, Step("a", "R", ("SELECT 1",)))
+    assert result.status == "error"
+    assert "SELECT 1" not in runner.log
 
 
 def test_execute_plan_conditional_steps(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1119,3 +1206,256 @@ def test_command_line_dry_run_in_a_clean_process() -> None:
     assert lines[1] == "-- token 0A1B2C3D"
     assert lines[-1] == f"{exists_statements(NAMES)[-1]};"
     assert result.stderr == ""
+
+
+ADMIN_PAIR = ["USE ROLE ACCOUNTADMIN", "USE SECONDARY ROLES NONE"]
+
+
+def test_teardown_sends_no_secondary_roles_right_after_the_role() -> None:
+    runner = FakeRunner()
+    result, _ = teardown(runner, NAMES, NO_SCRUB)
+    assert runner.log[:2] == ADMIN_PAIR
+    assert runner.log[2] == teardown_statements(NAMES)[0][1]
+    assert [s.sql for s in result.statements[:2]] == ADMIN_PAIR
+
+
+def test_teardown_retry_after_reconnect_sends_the_pair_first(
+    tmp_path: Path,
+) -> None:
+    first, second = Dying(), FakeRunner()
+    runners = [first, second]
+    assert go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"]) == 0
+    assert second.log[:2] == ADMIN_PAIR
+    assert second.log[2].startswith("DROP ")
+
+
+def test_teardown_still_drops_when_the_role_switch_fails() -> None:
+    runner = FakeRunner(fail={"USE ROLE": RuntimeError("no role")})
+    result, _ = teardown(runner, NAMES, NO_SCRUB)
+    assert result.status == "error"
+    assert runner.log[0] == "USE ROLE ACCOUNTADMIN"
+    assert "USE SECONDARY ROLES NONE" not in runner.log
+    assert any(s.startswith("DROP ") for s in runner.log)
+
+
+def test_teardown_still_drops_when_the_reset_fails() -> None:
+    runner = FakeRunner(fail={"SECONDARY": RuntimeError("no reset")})
+    result, _ = teardown(runner, NAMES, NO_SCRUB)
+    assert result.status == "error"
+    assert runner.log[:2] == ADMIN_PAIR
+    drops = [t for _, t in teardown_statements(NAMES)]
+    assert runner.log[2 : 2 + len(drops)] == drops
+
+
+@pytest.mark.parametrize("needle", ["USE ROLE", "SECONDARY"])
+def test_read_usage_skips_the_query_when_the_role_pair_fails(needle: str) -> None:
+    runner = FakeRunner(fail={needle: RuntimeError("denied")})
+    out = read_usage(runner, NAMES, [], NO_SCRUB)
+    assert usage_statement(NAMES) not in runner.log
+    assert str(out["account_usage_note"]).startswith("not readable")
+    assert out["account_usage_credits"] is None
+
+
+def test_read_usage_sends_the_pair_before_the_usage_query() -> None:
+    runner = FakeRunner()
+    read_usage(runner, NAMES, [], NO_SCRUB)
+    assert runner.log == [*ADMIN_PAIR, usage_statement(NAMES)]
+
+
+def role_lines(paths: Sequence[Path]) -> list[tuple[str, int, str]]:
+    found = []
+    for path in paths:
+        text = path.read_text("utf-8")
+        lines = text.splitlines()
+        for match in re.finditer(r"use\s+role", text, re.IGNORECASE):
+            number = text.count("\n", 0, match.start()) + 1
+            found.append((path.name, number, lines[number - 1].strip()))
+    return found
+
+
+def test_no_bare_use_role_outside_the_helper() -> None:
+    root = Path(run.__file__).parent
+    sql_root = root.parents[2] / "sql"
+    assert sql_root.is_dir()
+    sql_files = sorted(p for p in sql_root.rglob("*") if p.is_file())
+    assert len(sql_files) >= 22
+    assert {p.name for p in root.glob("*.py")} >= {"plan.py", "run.py"}
+    found = role_lines([*sorted(root.glob("*.py")), *sql_files])
+    assert found == [
+        ("plan.py", found[0][1], 'return [f"USE ROLE {role}", NO_SECONDARY]')
+    ]
+
+
+def test_the_use_role_scan_reads_any_file_name_and_split_lines(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "notes.txt").write_text("SELECT 1;\nuse\n  Role X;\n", "utf-8")
+    (tmp_path / "plain").write_text("USE ROLE Y; USE\tROLE Z;\n", "utf-8")
+    (tmp_path / "clean.sql").write_text("USE SECONDARY ROLES NONE;\n", "utf-8")
+    paths = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    assert role_lines(paths) == [
+        ("notes.txt", 2, "use"),
+        ("plain", 1, "USE ROLE Y; USE\tROLE Z;"),
+        ("plain", 1, "USE ROLE Y; USE\tROLE Z;"),
+    ]
+
+
+def test_an_interrupt_with_a_failed_save_returns_130(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run, "save", full_disk)
+    runner = FakeRunner(fail={"EXECUTE TASK CORE": KeyboardInterrupt()})
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 130
+    out = capsys.readouterr().out
+    assert "evidence not written: OSError" in out and "teardown: ok" in out
+
+
+ROLE_PAIR = ["USE ROLE ACCOUNTADMIN", "USE SECONDARY ROLES NONE"]
+DROPS = [t for _, t in teardown_statements(NAMES)]
+USAGE_MARK = "WAREHOUSE_METERING_HISTORY"
+
+
+class FailsLate(FakeRunner):
+    def __init__(self, what: str, after: str) -> None:
+        super().__init__()
+        self.what = what
+        self.after = after
+        self.fired = False
+
+    def run(self, sql: str) -> list[tuple[object, ...]]:
+        late = any(self.after in s for s in self.log)
+        if sql == self.what and late and not self.fired:
+            self.fired = True
+            self.log.append(sql)
+            raise RuntimeError("pair refused")
+        return super().run(sql)
+
+
+def drops_sent(runner: FakeRunner) -> list[str]:
+    return [s for s in runner.log if s.startswith("DROP ") and "TABLE" not in s]
+
+
+@pytest.mark.parametrize("what", ROLE_PAIR)
+def test_a_failed_role_pair_in_the_teardown_gets_a_clean_retry(
+    what: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = FailsLate(what, USAGE_MARK), FakeRunner()
+    runners = [first, second]
+    code = go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"])
+    assert code == 0
+    assert first.fired and runners == []
+    assert drops_sent(first) == DROPS
+    assert second.log[:2] == ROLE_PAIR
+    assert drops_sent(second) == DROPS
+    out = capsys.readouterr().out
+    assert "teardown: ok" in out
+    assert "left behind" not in out and "drop by hand" not in out
+    steps = evidence_of(tmp_path)["steps"]
+    assert [(s["name"], s["status"], s["error"]) for s in steps[-2:]] == [
+        ("teardown", "error", "RuntimeError: pair refused"),
+        ("teardown_retry", "ok", None),
+    ]
+
+
+@pytest.mark.parametrize("what", ROLE_PAIR)
+def test_a_failed_role_pair_in_both_teardowns_exits_two(
+    what: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = FailsLate(what, USAGE_MARK)
+    second = FakeRunner(fail={what: RuntimeError("still refused")})
+    runners = [first, second]
+    code = go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"])
+    assert code == 2
+    assert first.fired and runners == []
+    assert drops_sent(first) == DROPS
+    assert drops_sent(second) == DROPS
+    lines = capsys.readouterr().out.splitlines()
+    assert not any(x.startswith("left behind") for x in lines)
+    start = lines.index("drop by hand as ACCOUNTADMIN, in this order:")
+    assert lines[start + 1 : start + 1 + len(DROPS)] == [f"  {t};" for t in DROPS]
+    assert lines[-1] == "teardown: error"
+    data = evidence_of(tmp_path)
+    assert data["left_behind"] == [] and data["interrupted"] is False
+    assert [(s["name"], s["status"], s["error"]) for s in data["steps"][-2:]] == [
+        ("teardown", "error", "RuntimeError: pair refused"),
+        ("teardown_retry", "error", "RuntimeError: still refused"),
+    ]
+
+
+@pytest.mark.parametrize("what", ROLE_PAIR)
+def test_a_failed_role_pair_in_the_usage_read_does_not_stop_the_run(
+    what: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FailsLate(what, "UNDROP TABLE")
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 0
+    assert runner.fired
+    assert usage_statement(NAMES) not in runner.log
+    assert drops_sent(runner) == DROPS
+    assert "teardown: ok" in capsys.readouterr().out
+    steps = evidence_of(tmp_path)["steps"]
+    assert steps[-1]["name"] == "teardown" and steps[-1]["status"] == "ok"
+    assert all(s["status"] == "ok" for s in steps if s["name"] != "dynamic_table_auto")
+    folder = tmp_path / "evidence" / "20261125T101530Z"
+    usage = json.loads((folder / "warehouse_usage.json").read_text("utf-8"))
+    assert usage["account_usage_note"] == "not readable: pair refused"
+    assert usage["account_usage_credits"] is None
+
+
+def test_an_object_left_by_the_first_teardown_gets_a_retry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Sticky(FakeRunner):
+        def run(self, sql: str) -> list[tuple[object, ...]]:
+            if sql.startswith("SHOW ROLES") and drops_sent(self):
+                self.log.append(sql)
+                return [("2026-01-01", NAMES.run_role)]
+            return super().run(sql)
+
+    first, second = Sticky(), FakeRunner()
+    runners = [first, second]
+    code = go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "teardown: ok" in out and "left behind" not in out
+    data = evidence_of(tmp_path)
+    assert data["left_behind"] == []
+    assert [(s["name"], s["status"], s["error"]) for s in data["steps"][-2:]] == [
+        ("teardown", "error", None),
+        ("teardown_retry", "ok", None),
+    ]
+
+
+def test_a_preflight_query_that_fails_stops_before_anything_exists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeRunner(fail={"SHOW WAREHOUSES": RuntimeError("down")})
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 1
+    assert capsys.readouterr().err == "error: RuntimeError: down\n"
+    assert runner.closed
+    assert runner.log[-1].startswith("SHOW WAREHOUSES")
+    assert len(runner.log) == 3
+    assert not (tmp_path / "evidence").exists()
+
+
+def test_the_dry_run_prints_the_counted_and_the_uncounted_statements(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--dry-run", "--token", TOKEN], env={}) == 0
+    lines = capsys.readouterr().out.splitlines()
+    heads = ("-- preflight (", "-- step ", "-- usage (", "-- teardown (")
+    marks = [i for i, x in enumerate(lines) if x.startswith(heads)]
+    sizes = {}
+    for at, end in zip(marks, [*marks[1:], len(lines)], strict=True):
+        body = "\n".join(lines[at + 1 : end])
+        sizes[lines[at].split(" (")[0]] = len(code_only(body))
+    steps = {k: v for k, v in sizes.items() if k.startswith("-- step ")}
+    assert len(steps) == 17
+    assert sum(steps.values()) - 2 * 17 == 190
+    assert sizes["-- preflight"] == 5
+    assert sizes["-- usage"] == 3
+    assert len(DROPS) == 3 + 1 + 1 + 9
+    assert sizes["-- teardown"] == 2 + 14 + 4
+    assert len(sizes) == 17 + 3
+    assert marks[0] == 2

@@ -10,7 +10,7 @@ What is built:
 - Security, cost and release SQL: roles, grants, a masking policy and a row access policy, a resource monitor, a warehouse, and clone and swap statements, with one Snowpark procedure and function.
 - A local demo report, a benchmark and a proof script that the repo owner runs by hand on an account (never run yet).
 
-One number you can check: for the medium set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). `make check` recomputes it.
+One number you can check: for the medium set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. The time ratio at that set was about 1.0. `make check` recomputes the row ratio.
 
 Why: Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and proving the SQL for them normally needs an account. This repo keeps three kinds of claims apart, so a reader can see what was run and what was not:
 
@@ -41,7 +41,7 @@ The demo loads 304 journal lines in 3 batches (78, 96, 130), seed 42, three mont
 
 ### Proof script
 
-`docs/proof.md` has the commands, the variables, one table per step and the expected values. The plan has 15 steps and 187 statements (the statements inside the steps, not counting the `USE ROLE` line of each step, the preflight checks, the usage query and the teardown; the dry run prints all of them, and `make check` recomputes both numbers). A run creates one database, two clones, one warehouse, one resource monitor and nine roles with a random 8 digit hex token in their names, drops them in a `finally` block, and writes `evidence/<UTC time>/` with the account, user and region replaced by placeholders. The script reads credentials from environment variables only, and it stops before it creates anything unless `--yes` is given. The tests of the script run it against a fake connection and do not import `snowflake.connector`, and a test checks that. [docs/adr/0010-proof-script.md](docs/adr/0010-proof-script.md) holds the design.
+`docs/proof.md` has the commands, the variables, one table per step and the expected values. The plan has 17 steps and 190 statements (the statements inside the steps, not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line at the start of each step, and not counting the preflight, usage and teardown sections; the dry run prints all of them, and `make check` recomputes both numbers). A run creates one database, two clones, one warehouse, one resource monitor and nine roles with a random 8 digit hex token in their names, drops them in a `finally` block, and writes `evidence/<UTC time>/` with the account, user and region replaced by placeholders. The script reads credentials from environment variables only, and it stops before it creates anything unless `--yes` is given. The tests of the script run it against a fake connection and do not import `snowflake.connector`, and a test checks that. [docs/adr/0010-proof-script.md](docs/adr/0010-proof-script.md) holds the design.
 
 ### Other commands
 
@@ -85,7 +85,7 @@ To run the benchmark (DuckDB on this machine, not Snowflake):
 .venv/bin/python benchmarks/run.py --sizes medium --months 12
 ```
 
-It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run, and at 12 months the two paths take about the same time, so a rerun can show the full rebuild as faster than the incremental path (a time ratio below 1.0). [docs/benchmark.md](docs/benchmark.md) records one session, and `make check` compares only the row columns of that table. Quote the row ratio, not a time ratio.
+It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). The 10.7 is an input size ratio by construction: rows in `RAW` over rows in the new batch. The time ratio at that set was about 1.0. Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run, and at 12 months the two paths take about the same time, so a rerun can show the full rebuild as faster than the incremental path (a time ratio below 1.0). [docs/benchmark.md](docs/benchmark.md) records one session, and `make check` compares only the row columns of that table. Quote the row ratio, not a time ratio.
 
 ## What ran locally and what did not
 

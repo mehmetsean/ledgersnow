@@ -38,6 +38,7 @@ from ledgersnow.proof.plan import (
     found_rows,
     preflight_statements,
     prepare_data,
+    role_statements,
     teardown_statements,
     usage_statement,
 )
@@ -159,17 +160,30 @@ def connect_real(config: Config) -> Runner:
     return SnowRunner(connector.connect(**settings))
 
 
+def send(
+    runner: Runner, sql: str, done: list[StatementResult], keep: bool = False
+) -> None:
+    try:
+        rows = runner.run(sql)
+    except Exception:
+        done.append(StatementResult(sql, 0))
+        raise
+    done.append(StatementResult(sql, len(rows), tuple(rows[:MAX_ROWS]) if keep else ()))
+
+
+def use_role(runner: Runner, role: str, done: list[StatementResult]) -> None:
+    for sql in role_statements(role):
+        send(runner, sql, done)
+
+
 def run_step(runner: Runner, step: Step) -> StepResult:
     started = time.monotonic()
     done: list[StatementResult] = []
-    current = f"USE ROLE {step.role}"
     try:
-        done.append(StatementResult(current, len(runner.run(current))))
-        for current in step.statements:
-            rows = runner.run(current)
-            done.append(StatementResult(current, len(rows), tuple(rows[:MAX_ROWS])))
+        use_role(runner, step.role, done)
+        for sql in step.statements:
+            send(runner, sql, done, keep=True)
     except Exception as err:
-        done.append(StatementResult(current, 0))
         text = f"{type(err).__name__}: {err}"
         spent = time.monotonic() - started
         return StepResult(step.name, step.role, "error", tuple(done), text, spent)
@@ -215,12 +229,14 @@ def teardown(
     started = time.monotonic()
     done: list[StatementResult] = []
     errors: list[str] = []
-    runs = [(ACCOUNT_ROLE, f"USE ROLE {ACCOUNT_ROLE}")] + teardown_statements(names)
-    for _, sql in runs:
+    try:
+        use_role(runner, ACCOUNT_ROLE, done)
+    except Exception as err:
+        errors.append(f"{type(err).__name__}: {err}")
+    for _, sql in teardown_statements(names):
         try:
-            done.append(StatementResult(sql, len(runner.run(sql))))
+            send(runner, sql, done)
         except Exception as err:
-            done.append(StatementResult(sql, 0))
             errors.append(f"{type(err).__name__}: {err}")
     left: list[str] = []
     for sql in exists_statements(names):
@@ -262,7 +278,7 @@ def read_usage(
         out["upper_bound_credits"] = None
         out["upper_bound_note"] = f"not computed: {clean(err, scrub)}"
     try:
-        runner.run(f"USE ROLE {ACCOUNT_ROLE}")
+        use_role(runner, ACCOUNT_ROLE, [])
         rows = runner.run(usage_statement(names))
         used, seen = rows[0] if rows else (None, 0)
         out["account_usage_credits"] = None if used is None else str(used)
@@ -286,11 +302,13 @@ def render_plan(names: ProofNames, steps: Sequence[Step]) -> list[str]:
     for step in steps:
         note = f", only if {step.when_failed} failed" if step.when_failed else ""
         lines.append(f"-- step {step.name} (role {step.role}{note})")
-        lines.append(f"USE ROLE {step.role};")
+        lines += [f"{sql};" for sql in role_statements(step.role)]
         lines += [f"{sql};" for sql in step.statements]
     lines.append("-- usage (ACCOUNTADMIN)")
+    lines += [f"{sql};" for sql in role_statements(ACCOUNT_ROLE)]
     lines.append(f"{usage_statement(names)};")
     lines.append("-- teardown (ACCOUNTADMIN, runs in a finally block)")
+    lines += [f"{sql};" for sql in role_statements(ACCOUNT_ROLE)]
     lines += [f"{sql};" for _, sql in teardown_statements(names)]
     lines += [f"{sql};" for sql in exists_statements(names)]
     return lines
@@ -483,6 +501,37 @@ def second_teardown(
     return again, now_left
 
 
+def show_left(names: ProofNames, left: Sequence[str], closing: StepResult) -> None:
+    for item in left:
+        print(f"left behind: {item}")
+    if closing.status != "ok":
+        print("drop by hand as ACCOUNTADMIN, in this order:")
+        for _, sql in teardown_statements(names):
+            print(f"  {sql};")
+
+
+def save_quietly(
+    base: Path,
+    started: datetime,
+    names: ProofNames,
+    results: Sequence[StepResult],
+    usage: Mapping[str, object],
+    expected: Mapping[str, int],
+    scrub: Scrubber,
+    left: Sequence[str],
+    interrupted: bool,
+) -> bool:
+    try:
+        saved = save(
+            base, started, names, results, usage, expected, scrub, left, interrupted
+        )
+    except Exception as err:
+        print(f"evidence not written: {type(err).__name__}")
+        return False
+    print(f"evidence written to {clean(saved, scrub, 200)}")
+    return True
+
+
 def run_all(
     runner: Runner,
     names: ProofNames,
@@ -514,24 +563,20 @@ def run_all(
                     reconnect, names, scrub, results, closing, left
                 )
     finally:
-        saved = save(
+        show_left(names, left, closing)
+        write_failed = not save_quietly(
             base, started, names, results, usage, expected, scrub, left, interrupted
         )
-        print(f"evidence written to {clean(saved, scrub, 200)}")
     counts = {s: sum(1 for r in results if r.status == s) for s in ("ok", "error")}
     print(f"steps ok: {counts['ok']}, steps with an error: {counts['error']}")
-    for item in left:
-        print(f"left behind: {item}")
-    if closing.status != "ok":
-        print("drop by hand as ACCOUNTADMIN, in this order:")
-        for _, sql in teardown_statements(names):
-            print(f"  {sql};")
     print(f"teardown: {closing.status}")
     if closing.status != "ok":
         return 2
     if interrupted:
         print("the run was interrupted")
         return 130
+    if write_failed:
+        return 1
     return 0
 
 

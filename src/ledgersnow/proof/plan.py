@@ -34,6 +34,12 @@ ANALYSIS = (
     "masked_rows, COUNT(DISTINCT source_type) AS source_types FROM {db}.{table}"
 )
 NO_SECONDARY = "USE SECONDARY ROLES NONE"
+
+
+def role_statements(role: str) -> list[str]:
+    return [f"USE ROLE {role}", NO_SECONDARY]
+
+
 ROLE_TABLES = (
     ("LEDGER_LOADER", "CORE.journal_lines"),
     ("LEDGER_ANALYST", "MART.FCT_GL_LINE"),
@@ -367,11 +373,9 @@ def security_step(names: ProofNames, sql_dir: Path) -> Step:
         f"SELECT COUNT(*) AS rows_seen_by_owner FROM {db}.CORE.journal_lines"
     )
     for dev, table in ROLE_TABLES:
-        statements.append(f"USE ROLE {names.role(dev)}")
-        statements.append(NO_SECONDARY)
+        statements += role_statements(names.role(dev))
         statements.append(ANALYSIS.format(db=db, table=table))
-    statements.append(f"USE ROLE {names.run_role}")
-    statements.append(NO_SECONDARY)
+    statements += role_statements(names.run_role)
     return Step("security", names.run_role, tuple(statements))
 
 
@@ -384,14 +388,13 @@ def policy_read(db: str) -> list[str]:
     ]
 
 
-def release_step(names: ProofNames) -> Step:
+def time_travel_step(names: ProofNames) -> Step:
     db, demo = names.database, f"{names.database}.META.tt_demo"
-    clone = release_statements(db, at_offset_seconds=None, clone_name=names.clone)
     past = release_statements(
         db, at_offset_seconds=TRAVEL_OFFSET, clone_name=names.clone_past
     )
     return Step(
-        "release",
+        "time_travel",
         names.run_role,
         (
             *context(names),
@@ -404,13 +407,35 @@ def release_step(names: ProofNames) -> Step:
             f"{demo} AT (OFFSET => -{TRAVEL_OFFSET})",
             past[0],
             f"SELECT COUNT(*) AS past_clone_rows FROM {names.clone_past}.META.tt_demo",
+        ),
+    )
+
+
+def clone_policies_step(names: ProofNames) -> Step:
+    db = names.database
+    clone = release_statements(db, at_offset_seconds=None, clone_name=names.clone)
+    return Step(
+        "clone_policies",
+        names.run_role,
+        (
+            *context(names),
             *clone,
             *policy_read(db),
             f"SELECT COUNT(*) AS clone_rows FROM {names.clone}.META.tt_demo",
+        ),
+    )
+
+
+def undrop_step(names: ProofNames) -> Step:
+    demo = f"{names.database}.META.tt_demo"
+    return Step(
+        "undrop",
+        names.run_role,
+        (
+            *context(names),
             f"DROP TABLE {demo}",
             f"UNDROP TABLE {demo}",
             f"SELECT COUNT(*) AS rows_after_undrop FROM {demo}",
-            f"USE DATABASE {db}",
         ),
     )
 
@@ -426,5 +451,7 @@ def build_steps(
     steps.append(capture_step(names))
     steps.append(snowpark_step(names, data, snow_dir, sql_dir))
     steps.append(security_step(names, sql_dir))
-    steps.append(release_step(names))
+    steps.append(time_travel_step(names))
+    steps.append(clone_policies_step(names))
+    steps.append(undrop_step(names))
     return steps

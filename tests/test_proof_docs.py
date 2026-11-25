@@ -165,7 +165,7 @@ def test_the_readme_describes_what_a_run_creates() -> None:
         in text
     )
     assert len(NAMES.every_name()) == 1 + 2 + 1 + 1 + (len(DEV_ROLES) + 1)
-    assert "15 steps" in text
+    assert "17 steps" in text
 
 
 def test_the_doc_says_serverless_task_credits_are_not_counted() -> None:

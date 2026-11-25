@@ -77,6 +77,10 @@ def compare(
             problems.append(f"README does not say: {phrase}")
         elif phrase not in readme.split("\n## ")[0]:
             problems.append(f"README first section does not say: {phrase}")
+        pair = f"{fresh[HEADLINE][0]} over {fresh[HEADLINE][1]}"
+        for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
+            if pair not in text:
+                problems.append(f"{label} does not say: {pair}")
     problems += time_problems(readme, benchmark_md)
     printed = f"`{list(versions)}`"
     if printed not in readme:
@@ -85,6 +89,8 @@ def compare(
 
 
 TIME_NOTE = "a rerun can show the full rebuild as faster than the incremental path"
+SIZE_NOTE = "input size ratio by construction"
+ONE_NOTE = "The time ratio at that set was about 1.0"
 RANGE_CLAIM = re.compile(r"between \d+(?:\.\d+)? and \d+(?:\.\d+)? (?:times|across)")
 
 
@@ -93,6 +99,9 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
     for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
         if TIME_NOTE not in text:
             problems.append(f"{label} does not say: {TIME_NOTE}")
+        for note in (SIZE_NOTE, ONE_NOTE):
+            if note not in text:
+                problems.append(f"{label} does not say: {note}")
         if RANGE_CLAIM.search(text):
             problems.append(f"{label} claims a range for the time ratio")
         if "larger for the larger sets" in text:
@@ -102,8 +111,9 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
 
 NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
 COUNT_RULE = (
-    "not counting the `USE ROLE` line of each step, the preflight checks, "
-    "the usage query and the teardown"
+    "not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line "
+    "at the start of each step, and not counting the preflight, usage and "
+    "teardown sections"
 )
 
 

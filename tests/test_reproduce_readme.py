@@ -23,7 +23,11 @@ TABLE = (
     "| medium | 12 | 3618 | 338 | 1 | 2 | 1.2 | 10.7 | 10.8 |\n"
 )
 FRESH = {("medium", 12): (3618, 338, 10.7, 10.8)}
-NOTE = "a rerun can show the full rebuild as faster than the incremental path"
+TIME = "a rerun can show the full rebuild as faster than the incremental path"
+SIZE = "input size ratio by construction"
+ONE = "The time ratio at that set was about 1.0"
+OVER = "3618 over 338"
+NOTE = f"{TIME} {SIZE} {ONE} {OVER}"
 
 
 def test_matching_numbers_give_no_problem() -> None:
@@ -47,17 +51,35 @@ def test_each_wrong_number_is_reported() -> None:
         "benchmark.md row ('medium', 12): expected ['3618', '338', '10.7', '10.8'], "
         "found ['3618', '339', '10.7', '10.8']",
         "README does not say: 10.7 times as many input rows",
-        f"README does not say: {NOTE}",
-        f"benchmark.md does not say: {NOTE}",
+        f"README does not say: {OVER}",
+        f"benchmark.md does not say: {OVER}",
+        *[f"README does not say: {x}" for x in (TIME, SIZE, ONE)],
+        *[f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)],
         "README does not show the migration list `[1, 2]`",
+    ]
+
+
+def test_the_size_ratio_and_one_point_zero_notes_are_required() -> None:
+    script = load()
+    only_time = script.time_problems(TIME, NOTE)
+    assert only_time == [
+        f"README does not say: {SIZE}",
+        f"README does not say: {ONE}",
+    ]
+    assert script.time_problems(f"{NOTE}".replace(SIZE, "x"), NOTE) == [
+        f"README does not say: {SIZE}"
     ]
 
 
 def test_the_time_ratio_note_is_required_and_a_range_is_refused() -> None:
     script = load()
     assert script.time_problems(NOTE, NOTE) == []
-    assert script.time_problems("", NOTE) == [f"README does not say: {NOTE}"]
-    assert script.time_problems(NOTE, "") == [f"benchmark.md does not say: {NOTE}"]
+    assert script.time_problems("", NOTE) == [
+        f"README does not say: {x}" for x in (TIME, SIZE, ONE)
+    ]
+    assert script.time_problems(NOTE, "") == [
+        f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)
+    ]
     for claim in (
         "between 1.0 and 3.3 times as long",
         "between 1 and 3 across the six sets",
@@ -119,7 +141,7 @@ def test_fresh_ratios_work_folder_is_inside_the_scratch_folder(
     assert seen == [str(tmp_path / "tmp")]
 
 
-PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 15, 187, 0, 3)
+PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 17, 190, 0, 3)
 
 
 def test_phrases_are_exact_sentences() -> None:
@@ -128,9 +150,10 @@ def test_phrases_are_exact_sentences() -> None:
         "The demo loads 304 journal lines in 3 batches (78, 96, 130)",
         "After a forced reload RAW holds 382 rows and CORE keeps 304",
         "leaves 2025-03 out of balance by 123.45",
-        "The plan has 15 steps and 187 statements",
-        "not counting the `USE ROLE` line of each step, the preflight checks, "
-        "the usage query and the teardown",
+        "The plan has 17 steps and 190 statements",
+        "not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line "
+        "at the start of each step, and not counting the preflight, usage and "
+        "teardown sections",
         "A second COPY loads no file",
         "the `created_by` column as three roles see it",
     ]
@@ -153,7 +176,7 @@ def test_each_wrong_demo_number_is_reported() -> None:
         ("304 journal", "305 journal"),
         ("382", "383"),
         ("123.45", "123.46"),
-        ("187", "188"),
+        ("190", "191"),
         ("loads no file", "loads 1 files"),
         ("as three roles", "as four roles"),
     ]:

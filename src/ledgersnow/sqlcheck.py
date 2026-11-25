@@ -18,6 +18,7 @@ logging.getLogger("sqlglot").setLevel(logging.ERROR)
 MAX_FILE_BYTES = 1_000_000
 
 Seg = tuple[str, str]
+BARE_ROLES = frozenset({"ACCOUNTADMIN", "PUBLIC"})
 
 
 @dataclass(frozen=True)
@@ -63,10 +64,16 @@ def _read_token(text: str, i: int) -> tuple[str, int, bool]:
     return "comment", j, True
 
 
+def _in_word(text: str, i: int) -> bool:
+    return i > 0 and (text[i - 1].isalnum() or text[i - 1] in "_$")
+
+
 def _starts_token(text: str, i: int) -> bool:
     ch = text[i]
     two = text[i : i + 2]
-    return ch in "'\"" or two in ("$$", "/*", "--", "//")
+    if two == "$$":
+        return not _in_word(text, i)
+    return ch in "'\"" or two in ("/*", "--", "//")
 
 
 def scan(text: str) -> tuple[list[list[Seg]], str | None]:
@@ -362,10 +369,16 @@ def _grant(t: str) -> list[str]:
     from ledgersnow.grants import GrantError, parse_grants
 
     try:
-        parse_grants(t)
+        grants = parse_grants(t)
     except GrantError as err:
         return [str(err).split(":")[0]]
-    return []
+    out = []
+    for g in grants:
+        if g.role in BARE_ROLES:
+            out.append(f"grant target must not be {g.role}")
+        if g.privilege == "ROLE" and g.object_name in BARE_ROLES:
+            out.append(f"role {g.object_name} must not be granted")
+    return out
 
 
 def _pipe(t: str) -> list[str]:
