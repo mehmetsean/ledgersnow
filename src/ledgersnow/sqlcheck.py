@@ -300,6 +300,7 @@ def _resume_findings(parents: dict[str, list[str]], resumed: list[str]) -> list[
     return out
 
 
+ACTIONS = ("NOTIFY", "SUSPEND", "SUSPEND_IMMEDIATE")
 UNIT_SECONDS = {"SECOND": 1, "MINUTE": 60, "HOUR": 3600, "DAY": 86400}
 
 
@@ -362,12 +363,70 @@ def _pipe(t: str) -> list[str]:
 
 def _resource_monitor(t: str) -> list[str]:
     out = []
-    if re.search(r"\bCREDIT_QUOTA = \d", t) is None:
+    quota = re.search(r"\bCREDIT_QUOTA = (\d+(?:\.\d+)?)\b", t)
+    if quota is None:
         out.append("resource monitor has no CREDIT_QUOTA")
-    action = r"(NOTIFY|SUSPEND_IMMEDIATE|SUSPEND)"
-    if re.search(rf"\bTRIGGERS ON \d+ PERCENT DO {action}", t) is None:
+    elif float(quota.group(1)) <= 0:
+        out.append("CREDIT_QUOTA must be above 0")
+    actions = re.findall(r"\bDO (\w+)", t)
+    if re.search(r"\bTRIGGERS ON \d+ PERCENT DO \w", t) is None:
         out.append("resource monitor has no trigger (ON n PERCENT DO action)")
+    for action in actions:
+        if action not in ACTIONS:
+            out.append(
+                f"trigger action {action} is not NOTIFY, SUSPEND or SUSPEND_IMMEDIATE"
+            )
+    if re.search(r"\bFREQUENCY = (?!NEVER)", t) and "START_TIMESTAMP = " not in t:
+        out.append("resource monitor has FREQUENCY but no START_TIMESTAMP")
     return out
+
+
+def _settings(t: str) -> list[str]:
+    out = []
+    suspend = re.search(r"\bAUTO_SUSPEND = (\S+)", t)
+    if suspend and re.fullmatch(r"[1-9]\d*", suspend.group(1)) is None:
+        out.append(
+            "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)"
+        )
+    resume = re.search(r"\bAUTO_RESUME = (\S+)", t)
+    if resume and resume.group(1) != "TRUE":
+        out.append("AUTO_RESUME must be TRUE")
+    return out
+
+
+def _create_warehouse(t: str) -> list[str]:
+    out = _settings(t)
+    if re.search(r"\bWAREHOUSE_SIZE = [A-Z0-9]+\b", t) is None:
+        out.append("warehouse has no WAREHOUSE_SIZE")
+    if re.search(r"\bAUTO_SUSPEND = ", t) is None:
+        out.append("warehouse has no AUTO_SUSPEND")
+    if re.search(r"\bAUTO_RESUME = ", t) is None:
+        out.append("warehouse has no AUTO_RESUME")
+    return out
+
+
+def _alter_warehouse(t: str) -> list[str]:
+    head = rf"ALTER WAREHOUSE (IF EXISTS )?{NAME} "
+    if re.fullmatch(head + r"(SUSPEND|RESUME( IF SUSPENDED)?)", t):
+        return []
+    if re.match(head + r"SET \S", t) is None:
+        return ["alter warehouse must be SET, SUSPEND or RESUME"]
+    return _settings(t)
+
+
+def _create_database(t: str) -> list[str]:
+    if re.search(r"\b(AT|BEFORE) ?\(", t) is None:
+        return []
+    if re.search(r"\b(AT|BEFORE) \( ?OFFSET => -[1-9]\d* ?\)", t) is None:
+        return ["clone time travel clause must be OFFSET => -n with n above 0"]
+    return []
+
+
+def _alter_database(t: str) -> list[str]:
+    tail = rf"(SWAP WITH {NAME}|RENAME TO {NAME}|SET \S.*|UNSET \S.*)"
+    if re.fullmatch(rf"ALTER DATABASE (IF EXISTS )?{NAME} {tail}", t):
+        return []
+    return ["alter database must be SWAP WITH, RENAME TO, SET or UNSET"]
 
 
 def _role(t: str) -> list[str]:
@@ -420,6 +479,10 @@ RULES: dict[str, Callable[[str], list[str]]] = {
     "CREATE ROW ACCESS POLICY": _row_access,
     "CREATE PIPE": _pipe,
     "CREATE RESOURCE MONITOR": _resource_monitor,
+    "CREATE WAREHOUSE": _create_warehouse,
+    "ALTER WAREHOUSE": _alter_warehouse,
+    "CREATE DATABASE": _create_database,
+    "ALTER DATABASE": _alter_database,
     "CREATE ROLE": _role,
     "GRANT": _grant,
     "REVOKE": _grant,
@@ -438,12 +501,31 @@ def kind_of(statement: str) -> str:
     return kind
 
 
+TRAVEL_RE = re.compile(r"\b(AT|BEFORE) ?\( ?(OFFSET|TIMESTAMP|STATEMENT|STREAM) ?=>")
+WRITE_KINDS = ("INSERT", "UPDATE", "DELETE", "MERGE", "COPY", "TRUNCATE")
+
+
+def _time_travel(statement: str, kind: str) -> list[str]:
+    segments, _ = scan(statement)
+    code = " ".join(t for segs in segments for k, t in segs if k == "code")
+    code = " ".join(code.upper().split())
+    if TRAVEL_RE.search(code) is None:
+        return []
+    writes = kind in WRITE_KINDS or (
+        kind.startswith("CREATE") and " CLONE " not in code
+    )
+    if writes:
+        return ["AT or BEFORE clause in a statement that writes and is not a clone"]
+    return []
+
+
 def check_statement(statement: str) -> list[tuple[str, str]]:
     norm = normalize(statement)
     kind = kind_of(statement)
+    found = [(kind, m) for m in _time_travel(statement, kind)]
     rule = RULES.get(kind)
     if rule is not None:
-        found = [(kind, m) for m in rule(norm)]
+        found += [(kind, m) for m in rule(norm)]
         if kind == "CREATE TASK":
             found += [(kind, m) for m in _task_body(statement)]
         return found
@@ -451,10 +533,12 @@ def check_statement(statement: str) -> list[tuple[str, str]]:
         tree = sqlglot.parse_one(statement, read="snowflake")
     except SqlglotError as err:
         first = str(err).splitlines()[0][:120]
-        return [(kind, f"parse error: {first}")]
+        return found + [(kind, f"parse error: {first}")]
     if isinstance(tree, exp.Command):
-        return [(kind, "generic command in sqlglot and no rule covers this kind")]
-    return []
+        return found + [
+            (kind, "generic command in sqlglot and no rule covers this kind")
+        ]
+    return found
 
 
 def check_text(text: str, file: str = "<text>") -> list[Finding]:

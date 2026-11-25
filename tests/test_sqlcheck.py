@@ -64,7 +64,19 @@ GOOD = {
     "alter_table_plain": "ALTER TABLE CORE.t ADD COLUMN x VARCHAR",
     "table": "CREATE TABLE IF NOT EXISTS CORE.t (a VARCHAR, b NUMBER(18,0))",
     "schema": "CREATE SCHEMA IF NOT EXISTS RAW",
-    "warehouse": "CREATE WAREHOUSE IF NOT EXISTS wh WITH WAREHOUSE_SIZE = XSMALL",
+    "warehouse": (
+        "CREATE WAREHOUSE IF NOT EXISTS wh WITH WAREHOUSE_SIZE = XSMALL "
+        "AUTO_SUSPEND = 60 AUTO_RESUME = TRUE"
+    ),
+    "alter_warehouse_monitor": "ALTER WAREHOUSE wh SET RESOURCE_MONITOR = rm",
+    "alter_warehouse_suspend": "ALTER WAREHOUSE IF EXISTS wh SUSPEND",
+    "alter_warehouse_resume": "ALTER WAREHOUSE wh RESUME IF SUSPENDED",
+    "clone": "CREATE DATABASE c CLONE d",
+    "clone_at": "CREATE DATABASE c CLONE d AT (OFFSET => -60)",
+    "clone_before": "CREATE DATABASE c CLONE d BEFORE (OFFSET => -1)",
+    "swap": "ALTER DATABASE a SWAP WITH b",
+    "read_at": "SELECT COUNT(*) FROM CORE.t AT (OFFSET => -60)",
+    "string_with_at": "INSERT INTO t VALUES ('x AT (OFFSET => -1)')",
     "grant": "GRANT USAGE ON SCHEMA RAW TO ROLE loader",
     "procedure": (
         "CREATE OR REPLACE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR "
@@ -185,6 +197,91 @@ BAD = [
         "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5",
         "CREATE RESOURCE MONITOR",
         "resource monitor has no trigger (ON n PERCENT DO action)",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 0 TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "CREDIT_QUOTA must be above 0",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 TRIGGERS ON 50 PERCENT DO NOTIFY ON 90 PERCENT DO STOP",
+        "CREATE RESOURCE MONITOR",
+        "trigger action STOP is not NOTIFY, SUSPEND or SUSPEND_IMMEDIATE",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 FREQUENCY = MONTHLY TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "resource monitor has FREQUENCY but no START_TIMESTAMP",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH AUTO_SUSPEND = 60 AUTO_RESUME = TRUE",
+        "CREATE WAREHOUSE",
+        "warehouse has no WAREHOUSE_SIZE",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_RESUME = TRUE",
+        "CREATE WAREHOUSE",
+        "warehouse has no AUTO_SUSPEND",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60",
+        "CREATE WAREHOUSE",
+        "warehouse has no AUTO_RESUME",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 0 AUTO_RESUME = TRUE",
+        "CREATE WAREHOUSE",
+        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = NULL AUTO_RESUME = TRUE",
+        "CREATE WAREHOUSE",
+        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = FALSE",
+        "CREATE WAREHOUSE",
+        "AUTO_RESUME must be TRUE",
+    ),
+    (
+        "ALTER WAREHOUSE wh SET AUTO_SUSPEND = 0",
+        "ALTER WAREHOUSE",
+        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+    ),
+    (
+        "ALTER WAREHOUSE wh DROP",
+        "ALTER WAREHOUSE",
+        "alter warehouse must be SET, SUSPEND or RESUME",
+    ),
+    (
+        "CREATE DATABASE c CLONE d AT (OFFSET => 60)",
+        "CREATE DATABASE",
+        "clone time travel clause must be OFFSET => -n with n above 0",
+    ),
+    (
+        "CREATE DATABASE c CLONE d AT (OFFSET => -0)",
+        "CREATE DATABASE",
+        "clone time travel clause must be OFFSET => -n with n above 0",
+    ),
+    (
+        "CREATE DATABASE c AT (OFFSET => -60)",
+        "CREATE DATABASE",
+        "AT or BEFORE clause in a statement that writes and is not a clone",
+    ),
+    (
+        "INSERT INTO t SELECT * FROM s AT (OFFSET => -60)",
+        "INSERT",
+        "AT or BEFORE clause in a statement that writes and is not a clone",
+    ),
+    (
+        "MERGE INTO t USING s BEFORE(STATEMENT => 'x') ON t.a = s.a WHEN MATCHED THEN DELETE",
+        "MERGE",
+        "AT or BEFORE clause in a statement that writes and is not a clone",
+    ),
+    (
+        "ALTER DATABASE a SWAP b",
+        "ALTER DATABASE",
+        "alter database must be SWAP WITH, RENAME TO, SET or UNSET",
     ),
     (
         "CREATE ROLE a b",
