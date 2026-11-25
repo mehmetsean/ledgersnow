@@ -279,14 +279,18 @@ def render_plan(names: ProofNames, steps: Sequence[Step]) -> list[str]:
     return lines
 
 
-def parse(argv: Sequence[str]) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m ledgersnow.proof.run")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--no-parquet", action="store_true")
     parser.add_argument("--token", default=None)
     parser.add_argument("--evidence-dir", default=None)
-    return parser.parse_args(list(argv))
+    return parser
+
+
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    return build_parser().parse_args(list(argv))
 
 
 def check_flags(args: argparse.Namespace) -> None:
