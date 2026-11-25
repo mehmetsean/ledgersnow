@@ -66,6 +66,16 @@ GOOD = {
     "schema": "CREATE SCHEMA IF NOT EXISTS RAW",
     "warehouse": "CREATE WAREHOUSE IF NOT EXISTS wh WITH WAREHOUSE_SIZE = XSMALL",
     "grant": "GRANT USAGE ON SCHEMA RAW TO ROLE loader",
+    "procedure": (
+        "CREATE OR REPLACE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR "
+        "LANGUAGE PYTHON RUNTIME_VERSION = '3.12' "
+        "PACKAGES = ('snowflake-snowpark-python') "
+        "IMPORTS = ('@RAW.st/m.py') HANDLER = 'm.run'"
+    ),
+    "function": (
+        "CREATE FUNCTION META.f(d NUMBER) RETURNS VARCHAR LANGUAGE PYTHON "
+        "RUNTIME_VERSION = '3.12' IMPORTS = ('@RAW.st/m.py') HANDLER = 'm.run'"
+    ),
 }
 
 
@@ -176,6 +186,42 @@ BAD = [
         "ALTER TABLE POLICY",
         "alter table policy statement not recognized",
     ),
+    (
+        "CREATE PROCEDURE META.p(period VARCHAR) LANGUAGE PYTHON RUNTIME_VERSION = '3.12' PACKAGES = ('snowflake-snowpark-python') IMPORTS = ('@RAW.st/m.py') HANDLER = 'm.run'",
+        "CREATE PROCEDURE",
+        "routine has no RETURNS",
+    ),
+    (
+        "CREATE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR LANGUAGE SQL RUNTIME_VERSION = '3.12' PACKAGES = ('snowflake-snowpark-python') IMPORTS = ('@RAW.st/m.py') HANDLER = 'm.run'",
+        "CREATE PROCEDURE",
+        "routine must be LANGUAGE PYTHON",
+    ),
+    (
+        "CREATE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR LANGUAGE PYTHON PACKAGES = ('snowflake-snowpark-python') IMPORTS = ('@RAW.st/m.py') HANDLER = 'm.run'",
+        "CREATE PROCEDURE",
+        "routine has no RUNTIME_VERSION",
+    ),
+    (
+        "CREATE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR LANGUAGE PYTHON RUNTIME_VERSION = '3.12' PACKAGES = ('snowflake-snowpark-python') HANDLER = 'm.run'",
+        "CREATE PROCEDURE",
+        "routine needs IMPORTS of one stage file ending in .py",
+    ),
+    (
+        "CREATE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR LANGUAGE PYTHON RUNTIME_VERSION = '3.12' PACKAGES = ('snowflake-snowpark-python') IMPORTS = ('@RAW.st/m.py') HANDLER = 'run'",
+        "CREATE PROCEDURE",
+        "routine HANDLER must be 'module.function'",
+    ),
+    (
+        "CREATE PROCEDURE META.p(period VARCHAR) RETURNS VARCHAR LANGUAGE PYTHON RUNTIME_VERSION = '3.12' PACKAGES = ('numpy') IMPORTS = ('@RAW.st/m.py') HANDLER = 'm.run'",
+        "CREATE PROCEDURE",
+        "procedure needs PACKAGES with snowflake-snowpark-python",
+    ),
+    (
+        "CREATE FUNCTION META.f(d NUMBER) RETURNS VARCHAR LANGUAGE PYTHON "
+        "RUNTIME_VERSION = '3.12' HANDLER = 'm.run'",
+        "CREATE FUNCTION",
+        "routine needs IMPORTS of one stage file ending in .py",
+    ),
 ]
 
 
@@ -224,6 +270,8 @@ SQLGLOT_RESULT = {
     "warehouse": "parsed",
     "table": "parsed",
     "grant": "parsed",
+    "procedure": "parsed",
+    "function": "parsed",
 }
 
 

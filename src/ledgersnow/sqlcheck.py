@@ -384,6 +384,24 @@ def _alter_table_policy(t: str) -> list[str]:
     return ["alter table policy statement not recognized"]
 
 
+def _python_routine(t: str) -> list[str]:
+    out = []
+    if re.search(r"\bRETURNS \S", t) is None:
+        out.append("routine has no RETURNS")
+    if re.search(r"\bLANGUAGE PYTHON\b", t) is None:
+        out.append("routine must be LANGUAGE PYTHON")
+    if re.search(r"\bRUNTIME_VERSION = '\d+\.\d+'", t) is None:
+        out.append("routine has no RUNTIME_VERSION")
+    if re.search(r"\bIMPORTS = \('@[^']+\.PY'\)", t) is None:
+        out.append("routine needs IMPORTS of one stage file ending in .py")
+    if re.search(r"\bHANDLER = '[A-Z0-9_]+\.[A-Z0-9_]+'", t) is None:
+        out.append("routine HANDLER must be 'module.function'")
+    if t.startswith(("CREATE PROCEDURE", "CREATE OR REPLACE PROCEDURE")):
+        if re.search(r"\bPACKAGES = \([^)]*'SNOWFLAKE-SNOWPARK-PYTHON'", t) is None:
+            out.append("procedure needs PACKAGES with snowflake-snowpark-python")
+    return out
+
+
 RULES: dict[str, Callable[[str], list[str]]] = {
     "CREATE STREAM": _stream,
     "CREATE TASK": _task,
@@ -395,6 +413,8 @@ RULES: dict[str, Callable[[str], list[str]]] = {
     "CREATE ROLE": _role,
     "ALTER TASK": _alter_task,
     "ALTER TABLE POLICY": _alter_table_policy,
+    "CREATE PROCEDURE": _python_routine,
+    "CREATE FUNCTION": _python_routine,
 }
 
 
