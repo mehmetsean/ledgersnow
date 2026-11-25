@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from ledgersnow.release import (
     KEYWORDS,
+    RESERVED,
     ReleaseError,
     release_statements,
     swap_statements,
@@ -180,3 +181,31 @@ def test_sql_keywords_are_refused_as_names(word: str) -> None:
         release_statements("DB", at_offset_seconds=None, clone_name=word)
     with pytest.raises(ReleaseError, match="is a SQL keyword"):
         swap_statements("A", word)
+
+
+NAMED = [
+    "ACCOUNT",
+    "CONNECT",
+    "CONNECTION",
+    "FOLLOWING",
+    "GSCLUSTER",
+    "INCREMENT",
+    "ISSUE",
+    "ORGANIZATION",
+    "TRY_CAST",
+    "WHENEVER",
+]
+
+
+@pytest.mark.parametrize("word", NAMED)
+def test_documented_reserved_words_are_refused(word: str) -> None:
+    with pytest.raises(ReleaseError, match="is a SQL keyword"):
+        release_statements("DB", at_offset_seconds=None, clone_name=word)
+    with pytest.raises(ReleaseError, match="is a SQL keyword"):
+        release_statements(word, at_offset_seconds=None, clone_name="C")
+
+
+def test_reserved_list_has_the_documented_size() -> None:
+    assert len(RESERVED) == 92
+    assert set(NAMED) <= RESERVED
+    assert all(len(w) > 1 and w == w.upper() for w in RESERVED)

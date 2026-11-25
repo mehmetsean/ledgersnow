@@ -43,6 +43,7 @@ def test_warehouse_is_small_and_suspends_after_60_seconds() -> None:
     assert "WAREHOUSE_SIZE = XSMALL" in create
     assert "AUTO_SUSPEND = 60 " in create
     assert "AUTO_RESUME = TRUE" in create
+    assert "INITIALLY_SUSPENDED = TRUE" in create
     assert alter == "ALTER WAREHOUSE LEDGER_WH SET RESOURCE_MONITOR = LEDGER_MONITOR"
 
 

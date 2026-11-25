@@ -7,6 +7,7 @@ from hypothesis import strategies as st
 from ledgersnow.credits import (
     DEFAULT_PATH,
     CreditsError,
+    canonical_size,
     load_rates,
     warehouse_credits,
 )
@@ -107,3 +108,20 @@ def test_credits_never_decrease(seconds: int) -> None:
     now = warehouse_credits("XSMALL", seconds, RATES, 60)
     later = warehouse_credits("XSMALL", seconds + 1, RATES, 60)
     assert 0 <= now <= later
+
+
+@pytest.mark.parametrize(
+    "text, size",
+    [
+        ("XSMALL", "XSMALL"),
+        ("'xsmall'", "XSMALL"),
+        ("'X-Small'", "XSMALL"),
+        ("'2X-Large'", "XXLARGE"),
+        ("X2LARGE", "XXLARGE"),
+        ("'6X-LARGE'", "X6LARGE"),
+        ("'x-large'", "XLARGE"),
+    ],
+)
+def test_size_synonyms_map_to_a_stored_size(text: str, size: str) -> None:
+    assert canonical_size(text) == size
+    assert size in load_rates()[0]

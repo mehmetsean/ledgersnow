@@ -7,11 +7,11 @@ No prices appear in this repo. Everything is in credits and in settings. Nothing
 | File | Setting | Why | Check |
 | --- | --- | --- | --- |
 | `warehouse.sql` | `WAREHOUSE_SIZE = XSMALL` | The smallest size in the table of [warehouses-overview](https://docs.snowflake.com/en/user-guide/warehouses-overview) (1 credit per hour on Gen1) | `tests/test_ops_sql.py` |
-| `warehouse.sql` | `AUTO_SUSPEND = 60` | Seconds of inactivity before the warehouse suspends. The documentation says 0 or NULL means it never suspends, and that a background process checks about every 30 seconds, so 60 is not a precise timer ([create-warehouse](https://docs.snowflake.com/en/sql-reference/sql/create-warehouse), read 2026-11-25) | `sqlcheck` refuses 0, NULL, a missing value and a size that is not in `credits.toml` |
+| `warehouse.sql` | `AUTO_SUSPEND = 60` | Seconds of inactivity before the warehouse suspends. The documentation says 0 or NULL means it never suspends, and that a background process checks about every 30 seconds, so 60 is not a precise timer ([create-warehouse](https://docs.snowflake.com/en/sql-reference/sql/create-warehouse), read 2026-11-25) | `sqlcheck` refuses 0, NULL, a missing value, a value above 86400 (a limit chosen in this repo, not a documented one) and a size that is not in `credits.toml`. The documentation lists quoted synonyms such as `'X-Small'` as valid, and `sqlcheck` accepts them |
 | `warehouse.sql` | `AUTO_RESUME = TRUE` | A suspended warehouse starts again when a query needs it | `sqlcheck` refuses any other value |
 | `warehouse.sql` | `INITIALLY_SUSPENDED = TRUE` | The warehouse is created in the suspended state ([create-warehouse](https://docs.snowflake.com/en/sql-reference/sql/create-warehouse)) | `tests/test_ops_sql.py` |
 | `resource_monitor.sql` | `CREDIT_QUOTA = 10`, `FREQUENCY = MONTHLY`, `START_TIMESTAMP = IMMEDIATELY` | A small quota chosen for a demo. The documentation requires a start time when a frequency is set ([create-resource-monitor](https://docs.snowflake.com/en/sql-reference/sql/create-resource-monitor)) | `tests/test_ops_sql.py`, `sqlcheck` |
-| `resource_monitor.sql` | Triggers at 75 percent `NOTIFY`, 90 percent `SUSPEND`, 100 percent `SUSPEND_IMMEDIATE` | `NOTIFY` only sends a notification. `SUSPEND` lets running queries finish. `SUSPEND_IMMEDIATE` cancels running queries (same page) | `tests/test_ops_sql.py` |
+| `resource_monitor.sql` | Triggers at 75 percent `NOTIFY`, 90 percent `SUSPEND`, 100 percent `SUSPEND_IMMEDIATE` | As described on the create-resource-monitor page (read 2026-11-25), `NOTIFY` only sends a notification, `SUSPEND` lets running queries finish and `SUSPEND_IMMEDIATE` cancels them | `tests/test_ops_sql.py` |
 | `warehouse.sql` | `ALTER WAREHOUSE LEDGER_WH SET RESOURCE_MONITOR = LEDGER_MONITOR` | The monitor watches only the warehouses assigned to it | `tests/test_ops_sql.py` |
 | `clustering.sql` | `CLUSTER BY (period, account_id)` on `CORE.journal_lines` | See the next section | `tests/test_ops_sql.py` |
 
@@ -27,7 +27,7 @@ The documentation describes clustering as useful for tables with a large number 
 
 `warehouse_credits` in `src/ledgersnow/credits.py` turns the seconds of one run into credits: rate times the larger of the seconds and 60, divided by 3600. Examples that can be checked by hand: an X-Small run of 3600 seconds is 1 credit, a Small run of 1800 seconds is 1 credit, and an X-Small run of 90 seconds is 0.025 credits. `tests/test_credits.py` also compares the function with the billing table on the documentation page (for example X-Small for 61 seconds is 0.017, X-Large for 61 seconds is 0.271). Those values are rounded on the page, so the test allows a difference of 0.002.
 
-Local runs report no credits. The helper is planned to be used by the proof script to convert warehouse seconds into credits in its evidence.
+Local runs report no credits. Today `warehouse_credits` is used only by its own tests, and `credits.py` is used by `sqlcheck` to read the size list. The proof script, which is not built, is planned to use it to convert warehouse seconds into credits in its evidence.
 
 ## Other settings that cost credits
 

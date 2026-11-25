@@ -15,6 +15,10 @@ from ledgersnow.sqlcheck import (
     main,
 )
 
+SUSPEND_MSG = (
+    "AUTO_SUSPEND must be a whole number of seconds from 1 to 86400 "
+    "(0 and NULL never suspend)"
+)
 NOT_CLONE = "AT or BEFORE clause in a statement that writes and is not a clone"
 
 GOOD = {
@@ -79,6 +83,21 @@ GOOD = {
     "swap": "ALTER DATABASE a SWAP WITH b",
     "clone_schema": "CREATE SCHEMA IF NOT EXISTS s CLONE t AT (OFFSET => -5)",
     "clone_table": "CREATE OR REPLACE TABLE t CLONE u BEFORE (STATEMENT => 'x')",
+    "warehouse_quoted_size": (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = 'X-Small' AUTO_SUSPEND = 60 AUTO_RESUME = TRUE"
+    ),
+    "warehouse_quoted_plain": (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = 'xsmall' AUTO_SUSPEND = 60 AUTO_RESUME = TRUE"
+    ),
+    "alter_warehouse_size": "ALTER WAREHOUSE wh SET WAREHOUSE_SIZE = '2X-Large' MAX_CLUSTER_COUNT = 300",
+    "monitor_dated": (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 FREQUENCY = DAILY "
+        "START_TIMESTAMP = '2026-12-01 00:00' TRIGGERS ON 50 PERCENT DO NOTIFY"
+    ),
+    "monitor_never": (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 FREQUENCY = NEVER "
+        "TRIGGERS ON 50 PERCENT DO NOTIFY"
+    ),
     "clone_max": "CREATE DATABASE c CLONE d AT (OFFSET => -86400)",
     "monitor_over_100": (
         "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA=2.5 TRIGGERS "
@@ -243,12 +262,12 @@ BAD = [
     (
         "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 0 AUTO_RESUME = TRUE",
         "CREATE WAREHOUSE",
-        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+        SUSPEND_MSG,
     ),
     (
         "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = NULL AUTO_RESUME = TRUE",
         "CREATE WAREHOUSE",
-        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+        SUSPEND_MSG,
     ),
     (
         "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = FALSE",
@@ -258,7 +277,7 @@ BAD = [
     (
         "ALTER WAREHOUSE wh SET AUTO_SUSPEND = 0",
         "ALTER WAREHOUSE",
-        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+        SUSPEND_MSG,
     ),
     (
         "ALTER WAREHOUSE wh DROP",
@@ -318,7 +337,7 @@ BAD = [
     (
         "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE=XSMALL AUTO_SUSPEND=0 AUTO_RESUME=TRUE",
         "CREATE WAREHOUSE",
-        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+        SUSPEND_MSG,
     ),
     (
         "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 1e3 TRIGGERS ON 50 PERCENT DO NOTIFY",
@@ -369,6 +388,66 @@ BAD = [
         "MERGE INTO t USING s BEFORE(STATEMENT => 'x') ON t.a = s.a WHEN MATCHED THEN DELETE",
         "MERGE",
         "AT or BEFORE clause in a statement that writes and is not a clone",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 86401 AUTO_RESUME = TRUE",
+        "CREATE WAREHOUSE",
+        SUSPEND_MSG,
+    ),
+    (
+        "ALTER WAREHOUSE wh SET AUTO_SUSPEND = 1.5",
+        "ALTER WAREHOUSE",
+        SUSPEND_MSG,
+    ),
+    (
+        "ALTER WAREHOUSE wh SET WAREHOUSE_SIZE = BOGUS",
+        "ALTER WAREHOUSE",
+        "unknown WAREHOUSE_SIZE BOGUS",
+    ),
+    (
+        "ALTER WAREHOUSE wh SET WAREHOUSE_SIZE = 'HUGE'",
+        "ALTER WAREHOUSE",
+        "unknown WAREHOUSE_SIZE 'HUGE'",
+    ),
+    (
+        "ALTER WAREHOUSE wh SET MAX_CLUSTER_COUNT = 0",
+        "ALTER WAREHOUSE",
+        "MAX_CLUSTER_COUNT must be a whole number from 1 to 300",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = TRUE MAX_CLUSTER_COUNT = 301",
+        "CREATE WAREHOUSE",
+        "MAX_CLUSTER_COUNT must be a whole number from 1 to 300",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 FREQUENCY = HOURLY START_TIMESTAMP = IMMEDIATELY TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "FREQUENCY must be DAILY, WEEKLY, MONTHLY, YEARLY or NEVER",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 FREQUENCY = MONTHLY START_TIMESTAMP = SOON TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "START_TIMESTAMP must be IMMEDIATELY or a quoted timestamp",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 START_TIMESTAMP = 'tomorrow' TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "START_TIMESTAMP must be IMMEDIATELY or a quoted timestamp",
+    ),
+    (
+        "CREATE DATABASE a CLONE a",
+        "CREATE DATABASE",
+        "a clone needs a name different from its source",
+    ),
+    (
+        "CREATE OR REPLACE TABLE s.t CLONE s.t",
+        "CREATE TABLE",
+        "a clone needs a name different from its source",
+    ),
+    (
+        "ALTER DATABASE a SWAP WITH a",
+        "ALTER DATABASE",
+        "a swap needs two different database names",
     ),
     (
         "ALTER DATABASE a SWAP b",

@@ -4,6 +4,19 @@ from pathlib import Path
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "credits.toml"
 
 
+SYNONYMS = {
+    "X-SMALL": "XSMALL",
+    "X-LARGE": "XLARGE",
+    "X2LARGE": "XXLARGE",
+    "2X-LARGE": "XXLARGE",
+    "X3LARGE": "XXXLARGE",
+    "3X-LARGE": "XXXLARGE",
+    "4X-LARGE": "X4LARGE",
+    "5X-LARGE": "X5LARGE",
+    "6X-LARGE": "X6LARGE",
+}
+
+
 class CreditsError(ValueError):
     pass
 
@@ -40,3 +53,8 @@ def warehouse_credits(
     if seconds == 0:
         return 0.0
     return rates[size] * max(seconds, min_billed_seconds) / 3600
+
+
+def canonical_size(text: str) -> str:
+    word = text.strip("'").upper()
+    return SYNONYMS.get(word, word)
