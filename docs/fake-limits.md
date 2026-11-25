@@ -11,7 +11,7 @@ The column "Built" says whether the row exists in the code today. Built rows: th
 | MERGE | no | Planned to run locally (DuckDB supports MERGE INTO) | Result checks; dialect differences listed in `dialect.py` |
 | Stages, file formats, COPY INTO | yes | Ran locally as a model (`fake_copy.py`): DuckDB reads the files and the code applies the load-metadata rule below, with an injected clock. The `CREATE STAGE`, `CREATE FILE FORMAT` and `COPY INTO` statements themselves are checked as text only | Unit and property tests of the model, a run on synthbiz CSV and Parquet output; the SQL text is checked. The model is our reading of the docs, not Snowflake |
 | Pipes | yes | Not run | SQL text checked (`sql/migrations/V004__journal_lines_pipe.sql`); written, linted, not run yet |
-| Streams (standard, append-only) | no | Not run. A small Python model of the documented rules is planned | SQL text checked; model tests are labeled as a model |
+| Streams (append-only on `RAW`, standard on `CORE`) | no | Not run. A small Python model of the documented rules is planned | SQL text checked; model tests are labeled as a model |
 | Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | no | Not run | A structural check of the DDL; "written, linted, not run yet" |
 | Dynamic tables | no | The query body is planned to run as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior are not run | DDL checked for required clauses and a lag of at least 60 seconds |
 | Masking and row access policies | no | Policy bodies are planned to run on DuckDB as macros with a settable session role. Attaching and enforcement are not run | Body logic tests; ALTER statements checked as text |
