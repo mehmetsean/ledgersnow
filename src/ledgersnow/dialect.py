@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from ledgersnow.sqlcheck import kind_of, scan
 
@@ -24,6 +24,15 @@ SKIPPED: Mapping[str, str] = {
     "USE": "session context is not modeled",
     "UNDROP": "DuckDB has no UNDROP",
 }
+
+
+class DialectError(ValueError):
+    pass
+
+
+PATH_START = r"(?<![:\w.])\w+(?:\.\w+)*:"
+UNSUPPORTED_PATH = re.compile(rf"{PATH_START}[A-Za-z_]\w*\s*[.\[]")
+QUOTED_PATH = re.compile(rf"{PATH_START}$")
 
 
 def _number(match: re.Match[str]) -> str:
@@ -68,6 +77,13 @@ REWRITES: Mapping[str, tuple[str, Rewrite]] = {
 }
 
 
+def _refuse_paths(text: str, rest: Sequence[tuple[str, str]]) -> None:
+    if UNSUPPORTED_PATH.search(text):
+        raise DialectError("nested or indexed VARIANT path is not supported")
+    if QUOTED_PATH.search(text) and rest and rest[0][1].startswith('"'):
+        raise DialectError("quoted VARIANT path is not supported")
+
+
 def to_duckdb(statement: str) -> str | None:
     if kind_of(statement) in SKIPPED:
         return None
@@ -75,10 +91,13 @@ def to_duckdb(statement: str) -> str | None:
     parts = []
     for segs in segments:
         out = []
-        for seg_kind, text in segs:
+        for index, (seg_kind, text) in enumerate(segs):
             if seg_kind == "code":
+                _refuse_paths(text, segs[index + 1 :])
                 for pattern, replacement in REWRITES.values():
                     text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+                if re.search(r"\bFLATTEN\b", text, re.IGNORECASE):
+                    raise DialectError("FLATTEN form is not supported")
             out.append(text)
         parts.append("".join(out))
     return ";".join(parts).strip()

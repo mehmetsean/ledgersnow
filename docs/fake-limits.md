@@ -78,7 +78,7 @@ Not modeled: stream staleness, the stream offset on a clone, `SHOW_INITIAL_ROWS`
 - A `CLUSTER BY (...)` clause is dropped.
 - `VARIANT` becomes `JSON`. `PARSE_JSON(` becomes `json(`.
 - `LATERAL FLATTEN(INPUT => t.col) f` becomes `LATERAL (SELECT UNNEST(CAST(t.col AS JSON[])) AS value) f`. The input must be a table column that holds an array, and the alias is required. The `path` and `index` columns of FLATTEN are not provided.
-- `x:name` becomes `json_extract(x, '$.name')`, and `x:name::TYPE` becomes `CAST(json_extract_string(x, '$.name') AS TYPE)`. Only one name after the colon is handled, not nested paths or array indexes. Text inside strings and comments is not changed, and a plain `a::TYPE` cast is not a path.
+- `x:name` becomes `json_extract(x, '$.name')`, and `x:name::TYPE` becomes `CAST(json_extract_string(x, '$.name') AS TYPE)`. Only one unquoted name after the colon is handled. A nested path (`v:a.b`), an array index (`v:a[0]`) and a quoted name (`v:"A b"`) raise `DialectError`, and so does any `FLATTEN` that is not `LATERAL FLATTEN(INPUT => t.col) alias` (for example `FLATTEN(INPUT => PARSE_JSON(...))` or `FLATTEN(t.doc)`). Text inside strings and comments is not changed, and a plain `a::TYPE` cast is not a path.
 
 ## sqlglot on each statement kind
 
@@ -107,7 +107,8 @@ The handlers are in `src/ledgersnow/snow/`. They ran only in Snowpark local test
 
 - `reconcile(session, period)` checks the period (`YYYY-MM`), reads `CORE.journal_lines` for it with the DataFrame API, and merges one row into `META.reconcile_result`. A second call for the same period updates the row. A period with no lines gives a row of zeros. A bad period raises `ReconcileError` and writes nothing. The procedure needs the table `META.reconcile_result` to exist (`V009__reconcile_result.sql`).
 - Observed with the pinned version in local testing mode, and covered by tests: `Table.merge`, `agg`, `filter` and `save_as_table` work; sums come back as floats, so the handler converts them to integers (very large sums are not exact in that mode); a function whose annotation is `str | None` is rejected by `session.udf.register`, so the test registers a lambda that calls `aging_bucket`.
-- `aging_bucket(days)` returns `NOT_DUE` below 0, `0_30`, `31_60`, `61_90` and `91_PLUS`, and None for None. The test registers it in local testing mode and calls it on a DataFrame, including a null.
+- `aging_bucket(days)` returns `NOT_DUE` below 0, `0_30`, `31_60`, `61_90` and `91_PLUS`, and None for None. The test registers a lambda that calls `aging_bucket` in local testing mode and calls that on a DataFrame, including a null. `aging_bucket` itself was not registered.
+- `sql/snowpark/register.sql` imports the two handler files from `RAW.ledger_stage`. Nothing in the repo uploads them yet: the `PUT` is planned for the release script and the proof script.
 - How Snowflake maps a `NUMBER` argument to a Python value in a function is not verified here. The register SQL uses `RUNTIME_VERSION = '3.12'`, which was not checked against the versions Snowflake offers.
 - `semi.py` writes one JSON array from the synthbiz `chart_of_accounts.csv` (an empty CSV field becomes null), checks the text before any insert (valid JSON, no duplicate keys, no `NaN`, an array of objects with exactly the table columns and text or null values, at most 5,000,000 bytes), and inserts it with `sql/load/insert_accounts_json.sql`. The flattened view `MART.chart_of_accounts_json_flat` gives one row per account.
 

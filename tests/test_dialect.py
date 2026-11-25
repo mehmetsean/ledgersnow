@@ -1,9 +1,11 @@
+import re
+
 import duckdb
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ledgersnow.dialect import SKIPPED, to_duckdb
+from ledgersnow.dialect import SKIPPED, DialectError, to_duckdb
 
 SKIPPED_SAMPLES = [
     ("CREATE STAGE", "CREATE STAGE IF NOT EXISTS RAW.st"),
@@ -194,5 +196,38 @@ def test_json_rewrites_run_on_duckdb() -> None:
 
 @given(st.text(alphabet="xyz01 ,_:.", max_size=40))
 def test_json_rules_never_raise(body: str) -> None:
-    out = to_duckdb("SELECT " + body)
+    try:
+        out = to_duckdb("SELECT " + body)
+    except DialectError:
+        return
     assert out is not None
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("SELECT v:a.b", "nested or indexed VARIANT path is not supported"),
+        ("SELECT t.v:a.b::VARCHAR", "nested or indexed VARIANT path is not supported"),
+        ("SELECT v:a[0]", "nested or indexed VARIANT path is not supported"),
+        ("SELECT v:a [0]", "nested or indexed VARIANT path is not supported"),
+        ('SELECT v:"A b"', "quoted VARIANT path is not supported"),
+        ('SELECT t.v:"A b"::VARCHAR', "quoted VARIANT path is not supported"),
+        (
+            "SELECT 1 FROM t, LATERAL FLATTEN(INPUT => PARSE_JSON('[1]')) f",
+            "FLATTEN form is not supported",
+        ),
+        ("SELECT 1 FROM t, LATERAL FLATTEN(t.doc) f", "FLATTEN form is not supported"),
+        (
+            "SELECT 1 FROM t, TABLE(FLATTEN(INPUT => t.doc))",
+            "FLATTEN form is not supported",
+        ),
+    ],
+)
+def test_unsupported_json_forms_raise(source: str, message: str) -> None:
+    with pytest.raises(DialectError, match=re.escape(message) + "$"):
+        to_duckdb(source)
+
+
+def test_paths_in_strings_and_comments_are_not_refused() -> None:
+    text = "SELECT 'v:a.b', 'v:a[0]' -- v:a.b"
+    assert to_duckdb(text) == text

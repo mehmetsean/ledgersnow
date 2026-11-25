@@ -1,4 +1,5 @@
 import csv
+import os
 import re
 from pathlib import Path
 
@@ -10,10 +11,15 @@ from synthbiz.generate import Dataset
 from ledgersnow.snow.sp_reconcile import ReconcileError, check_period, reconcile
 from ledgersnow.snow.udf_aging import aging_bucket
 
-snowpark = pytest.importorskip(
-    "snowflake.snowpark",
-    reason="install the dev extra: it holds snowflake-snowpark-python[localtest]",
-)
+try:
+    import snowflake.snowpark  # noqa: F401
+except ImportError:
+    if os.environ.get("CI"):
+        raise
+    pytest.skip(
+        "install the dev extra: it holds snowflake-snowpark-python[localtest]",
+        allow_module_level=True,
+    )
 
 from snowflake.snowpark import Session  # noqa: E402
 from snowflake.snowpark.functions import call_udf, col  # noqa: E402
