@@ -157,6 +157,21 @@ BAD = [
         "row access policy must have AS (args) RETURNS BOOLEAN ->",
     ),
     (
+        "GRANT SELECT ON TABLE RAW.t TO USER u",
+        "GRANT",
+        "grant form is not supported",
+    ),
+    (
+        "GRANT SELECT ON PROCEDURE p() TO ROLE r",
+        "GRANT",
+        "grant object is not supported",
+    ),
+    (
+        "REVOKE SELECT ON TABLE RAW.t FROM ROLE r",
+        "REVOKE",
+        "REVOKE is not supported",
+    ),
+    (
         "CREATE PIPE RAW.p AUTO_INGEST = FALSE",
         "CREATE PIPE",
         "pipe has no AS COPY INTO statement",
@@ -287,6 +302,20 @@ def sqlglot_result(statement: str) -> str:
 def test_sqlglot_result_by_kind(name: str) -> None:
     sample = GOOD["task_root" if name == "task" else name]
     assert sqlglot_result(sample) == SQLGLOT_RESULT[name]
+
+
+@pytest.mark.parametrize(
+    "statement, expected",
+    [
+        ("GRANT USAGE ON WAREHOUSE W TO ROLE r", "parsed"),
+        ("GRANT ROLE a TO ROLE b", "command"),
+        ("GRANT SELECT ON ALL TABLES IN SCHEMA D.RAW TO ROLE r", "command"),
+        ("GRANT SELECT ON FUTURE TABLES IN SCHEMA D.RAW TO ROLE r", "command"),
+    ],
+)
+def test_sqlglot_result_for_grant_forms(statement: str, expected: str) -> None:
+    assert sqlglot_result(statement) == expected
+    assert check_statement(statement) == []
 
 
 def test_sqlglot_cannot_parse_row_access_policy() -> None:
