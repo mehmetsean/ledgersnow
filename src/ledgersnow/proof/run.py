@@ -1,23 +1,28 @@
 import argparse
 import importlib
 import re
+import signal
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import FrameType
 from typing import Any, Protocol
 
 import ledgersnow.snow as snow_package
 from ledgersnow.credits import CreditsError, load_rates, warehouse_credits
 from ledgersnow.proof.evidence import (
     MAX_ROWS,
+    NO_SCRUB,
     NOTICE,
     Scrubber,
     StatementResult,
     StepResult,
+    check_evidence_dir,
     clean,
     render_json,
     results_text,
@@ -30,6 +35,7 @@ from ledgersnow.proof.plan import (
     Step,
     build_steps,
     exists_statements,
+    found_rows,
     preflight_statements,
     prepare_data,
     teardown_statements,
@@ -48,6 +54,8 @@ ENV_PASSPHRASE = "LEDGERSNOW_PRIVATE_KEY_PASSPHRASE"
 ACCOUNT_RE = re.compile(r"[A-Za-z0-9._-]{1,120}")
 TEXT_RE = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
 SIZE = "XSMALL"
+BASE_STEP = "database"
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 STATEMENT_TIMEOUT = 900
 DRY_ACCOUNT = "<ACCOUNT>"
 DRY_FOLDER = "<DATA_DIR>"
@@ -175,7 +183,9 @@ def execute_plan(
 ) -> None:
     failed: set[str] = set()
     for step in steps:
-        if step.when_failed and step.when_failed not in failed:
+        waits = bool(step.when_failed) and step.when_failed not in failed
+        no_base = BASE_STEP in failed and step.name != BASE_STEP
+        if waits or no_base:
             results.append(StepResult(step.name, step.role, "skipped"))
             print(f"step {step.name}: skipped")
             continue
@@ -186,20 +196,22 @@ def execute_plan(
         print(f"step {step.name}: {result.status}")
 
 
-def preflight(runner: Runner, names: ProofNames) -> list[str]:
+def preflight(runner: Runner, names: ProofNames, scrub: Scrubber) -> list[str]:
     first, *shows = preflight_statements(names)
     rows = runner.run(first)
     role = str(rows[0][0]).upper() if rows and rows[0] else ""
     problems = []
     if role != ACCOUNT_ROLE:
-        problems.append(f"current role is {clean(role, 40)}, not {ACCOUNT_ROLE}")
+        problems.append(f"current role is {clean(role, scrub, 40)}, not {ACCOUNT_ROLE}")
     for sql in shows:
-        if runner.run(sql):
+        if found_rows(names, runner.run(sql)):
             problems.append(f"a proof name already exists: {sql}")
     return problems
 
 
-def teardown(runner: Runner, names: ProofNames) -> tuple[StepResult, list[str]]:
+def teardown(
+    runner: Runner, names: ProofNames, scrub: Scrubber
+) -> tuple[StepResult, list[str]]:
     started = time.monotonic()
     done: list[StatementResult] = []
     errors: list[str] = []
@@ -220,16 +232,19 @@ def teardown(runner: Runner, names: ProofNames) -> tuple[StepResult, list[str]]:
             left.append(f"cannot check {sql}")
             continue
         done.append(StatementResult(sql, len(rows), tuple(rows[:MAX_ROWS])))
-        for row in rows:
-            left.append(f"{sql}: {clean(row[:2], 80)}")
+        for row in found_rows(names, rows):
+            left.append(f"{sql}: {clean(row[:2], scrub, 80)}")
     status = "ok" if not errors and not left else "error"
-    text = clean("; ".join(errors)) if errors else None
+    text = clean("; ".join(errors), scrub) if errors else None
     spent = time.monotonic() - started
     return StepResult("teardown", ACCOUNT_ROLE, status, tuple(done), text, spent), left
 
 
 def read_usage(
-    runner: Runner, names: ProofNames, results: Sequence[StepResult]
+    runner: Runner,
+    names: ProofNames,
+    results: Sequence[StepResult],
+    scrub: Scrubber,
 ) -> dict[str, object]:
     seconds = sum(r.elapsed_seconds for r in results)
     out: dict[str, object] = {"notice": NOTICE, "run_seconds": round(seconds, 1)}
@@ -243,7 +258,7 @@ def read_usage(
         )
     except CreditsError as err:
         out["upper_bound_credits"] = None
-        out["upper_bound_note"] = f"not computed: {clean(err)}"
+        out["upper_bound_note"] = f"not computed: {clean(err, scrub)}"
     try:
         runner.run(f"USE ROLE {ACCOUNT_ROLE}")
         rows = runner.run(usage_statement(names))
@@ -257,7 +272,7 @@ def read_usage(
     except Exception as err:
         out["account_usage_credits"] = None
         out["account_usage_rows"] = 0
-        out["account_usage_note"] = f"not readable: {clean(err)}"
+        out["account_usage_note"] = f"not readable: {clean(err, scrub)}"
     return out
 
 
@@ -330,6 +345,42 @@ def scrubber(config: Config, folders: Mapping[str, str]) -> Scrubber:
     return Scrubber(labels)
 
 
+@contextmanager
+def stop_as_interrupt() -> Iterator[None]:
+    old = {number: signal.getsignal(number) for number in STOP_SIGNALS}
+    installed = True
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        raise KeyboardInterrupt
+
+    try:
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, stop)
+    except ValueError:
+        installed = False
+    try:
+        yield
+    finally:
+        if installed:
+            for number, handler in old.items():
+                signal.signal(number, handler or signal.SIG_DFL)
+
+
+def hold_signals() -> None:
+    try:
+        for number in STOP_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
+    except ValueError:
+        pass
+
+
+def close_quietly(runner: Runner) -> None:
+    try:
+        runner.close()
+    except Exception:
+        pass
+
+
 def save(
     base: Path,
     started: datetime,
@@ -354,6 +405,20 @@ def real_run(
     now: Callable[[], datetime],
 ) -> int:
     config = read_config(env)
+    scrub = scrubber(config, {})
+    try:
+        return proof(args, config, connect, now)
+    except Exception as err:
+        print(f"error: {type(err).__name__}: {clean(err, scrub)}", file=sys.stderr)
+        return 1
+
+
+def proof(
+    args: argparse.Namespace,
+    config: Config,
+    connect: Callable[[Config], Runner],
+    now: Callable[[], datetime],
+) -> int:
     names = make_names(new_token())
     print("planned names, nothing exists yet:")
     for name in names.every_name():
@@ -363,21 +428,53 @@ def real_run(
         return 1
     started = now()
     base = Path(args.evidence_dir or "evidence")
+    check_evidence_dir(base, started)
     with tempfile.TemporaryDirectory(prefix="ledgersnow-proof-") as work:
         data = prepare_data(Path(work), parquet=not args.no_parquet)
         snow = package_folder()
         steps = build_steps(names, data, snow)
         scrub = scrubber(config, {"<DATA_DIR>": data.folder, "<PACKAGE_DIR>": snow})
-        runner = connect(config)
-        try:
-            problems = preflight(runner, names)
-            if problems:
-                for problem in problems:
-                    print(f"preflight: {problem}")
-                return 1
-            return run_all(runner, names, steps, data.counts, base, started, scrub)
-        finally:
-            runner.close()
+        with stop_as_interrupt():
+            runner = connect(config)
+            try:
+                problems = preflight(runner, names, scrub)
+                if problems:
+                    for problem in problems:
+                        print(f"preflight: {problem}")
+                    return 1
+                return run_all(
+                    runner,
+                    names,
+                    steps,
+                    data.counts,
+                    base,
+                    started,
+                    scrub,
+                    lambda: connect(config),
+                )
+            finally:
+                close_quietly(runner)
+
+
+def second_teardown(
+    reconnect: Callable[[], Runner],
+    names: ProofNames,
+    scrub: Scrubber,
+    results: list[StepResult],
+    closing: StepResult,
+    left: list[str],
+) -> tuple[StepResult, list[str]]:
+    try:
+        fresh = reconnect()
+    except Exception as err:
+        found = clean(f"{type(err).__name__}: {err}", scrub)
+        return closing, [*left, f"could not reconnect: {found}"]
+    try:
+        again, now_left = teardown(fresh, names, scrub)
+    finally:
+        close_quietly(fresh)
+    results.append(replace(again, name="teardown_retry"))
+    return again, now_left
 
 
 def run_all(
@@ -388,6 +485,7 @@ def run_all(
     base: Path,
     started: datetime,
     scrub: Scrubber,
+    reconnect: Callable[[], Runner],
 ) -> int:
     results: list[StepResult] = []
     usage: dict[str, object] = {"notice": NOTICE, "note": "the run did not finish"}
@@ -396,17 +494,26 @@ def run_all(
     try:
         try:
             execute_plan(runner, steps, results)
-            usage = read_usage(runner, names, results)
+            usage = read_usage(runner, names, results, scrub)
         finally:
-            closing, left = teardown(runner, names)
+            hold_signals()
+            closing, left = teardown(runner, names, scrub)
             results.append(closing)
+            if closing.status != "ok":
+                closing, left = second_teardown(
+                    reconnect, names, scrub, results, closing, left
+                )
     finally:
         saved = save(base, started, names, results, usage, expected, scrub)
-        print(f"evidence written to {clean(saved, 200)}")
+        print(f"evidence written to {clean(saved, scrub, 200)}")
     counts = {s: sum(1 for r in results if r.status == s) for s in ("ok", "error")}
     print(f"steps ok: {counts['ok']}, steps with an error: {counts['error']}")
     for item in left:
         print(f"left behind: {item}")
+    if closing.status != "ok":
+        print("drop by hand as ACCOUNTADMIN, in this order:")
+        for _, sql in teardown_statements(names):
+            print(f"  {sql};")
     print(f"teardown: {closing.status}")
     return 0 if closing.status == "ok" else 2
 
@@ -428,7 +535,7 @@ def main(
             return dry_run(args)
         return real_run(args, {} if env is None else env, connect, now)
     except Exception as err:
-        print(f"error: {type(err).__name__}: {clean(err)}", file=sys.stderr)
+        print(f"error: {type(err).__name__}: {clean(err, NO_SCRUB)}", file=sys.stderr)
         return 1
 
 

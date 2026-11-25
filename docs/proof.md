@@ -12,7 +12,7 @@ All data it loads is synthetic (seed 42, three months, from synthbiz, see [DATA.
 
 This prints every statement, in order, and connects to nothing. It needs no environment variables. `--token` fixes the 8 hex digits that every created name carries, so two dry runs print the same text. Without `--token` a random token is used. `--no-parquet` drops the Parquet batch. Any other flag combination that makes no sense, such as `--dry-run --yes`, is a usage error.
 
-`tests/test_proof_run.py` runs the dry run, a full run against a fake connection (every statement is recorded, nothing is sent anywhere), a failing step, an interrupted run, a failing teardown and a failing evidence write. `tests/test_proof_plan.py` checks the text of the plan against hand-written values.
+`tests/test_proof_run.py` runs the dry run, a full run against a fake connection (every statement is recorded, nothing is sent anywhere), a failing step, a failed database step, an interrupted run (Ctrl-C, SIGTERM and SIGHUP), a signal during teardown, a dead connection with and without a reconnect, a failing teardown and a failing evidence write. `tests/test_proof_plan.py` checks the text of the plan against hand-written values.
 
 ## Run it
 
@@ -53,7 +53,7 @@ It writes `evidence/` in the current folder, so run it from the repo folder. `--
 
 ## What it does
 
-Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones, one warehouse, one resource monitor, one run role and eight roles that the security files create. Before it creates anything it checks that the current role is `ACCOUNTADMIN` and that no name with that prefix exists. If a check fails it stops and creates nothing.
+Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones, one warehouse, one resource monitor, one run role and eight roles that the security files create. Before it creates anything it checks that the current role is `ACCOUNTADMIN` and that no name with that prefix exists. The name check reads the rows that `SHOW ... LIKE` returns and keeps only names that start with the exact prefix, because `_` is a wildcard in `LIKE`. It also checks the evidence folder (see Evidence). If a check fails it stops and creates nothing.
 
 | Step | Role | What it shows |
 | --- | --- | --- |
@@ -75,19 +75,23 @@ Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones
 
 The statements come from the files in `sql/`, with the development names replaced by the run names in one pass (`names.py`). The statements that are not in those files (the monitor, the run role, the counts) are in `plan.py`.
 
-Each step runs in its own try block. A statement that fails stops its step, is recorded with its error text as the last statement of the step, and the script goes on with the next step. The step `dynamic_table_auto` is recorded as skipped when the incremental table was created.
+Each step runs in its own try block. A statement that fails stops its step, is recorded with its error text as the last statement of the step, and the script goes on with the next step. The step `dynamic_table_auto` is recorded as skipped when the incremental table was created. If the step `database` fails, every later step is recorded as skipped and none of them runs, so none of the waits run either.
 
 The script waits with `SELECT SYSTEM$WAIT(n)` in two places: 60 seconds after `EXECUTE TASK`, and 20 seconds between two inserts in the Time Travel part. The Time Travel read goes back 10 seconds, so it needs at least that much time between the two inserts.
 
 ## Teardown
 
-A `finally` block runs after the steps, also after an error or an interrupt. As `ACCOUNTADMIN` it suspends both tasks, drops the three databases, the warehouse, the monitor and the roles (the run role last), and then runs `SHOW` queries for the prefix. If something is left, the script prints it as `left behind` and exits with code 2. Drop it by hand with the names printed at the start of the run.
+A `finally` block runs after the steps. It runs after a failed step, after Ctrl-C, and after SIGTERM and SIGHUP, which the script turns into the same interrupt. As `ACCOUNTADMIN` it drops the three databases (dropping a database drops its tasks), the warehouse, the monitor and the roles (the run role last), and then runs `SHOW` queries for the prefix. Signals that arrive during the teardown are ignored until it ends.
 
-Exit codes: 0 when teardown found nothing left, 1 for a usage error, missing variables, a failed preflight or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error.
+If the teardown has an error, for example because the connection died, the script opens one new connection and runs the whole teardown again (the drops use `IF EXISTS`). The evidence then holds both a `teardown` step and a `teardown_retry` step. If the new connection fails, or something is still left, the script prints each item as `left behind`, then every drop statement in order under `drop by hand as ACCOUNTADMIN`, and exits with code 2.
+
+What the teardown does not cover: SIGKILL, a crash of the Python process, a power or network loss that also stops the script, and a stop before the connection exists (nothing is created by then). For those, run the drop statements by hand with the names printed at the start of the run, or from `--dry-run` with the same token.
+
+Exit codes: 0 when teardown found nothing left, 1 for a usage error, missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error.
 
 ## Evidence
 
-Evidence goes to `evidence/<UTC timestamp>/`. The folder is in `.gitignore`. The script writes the files to a temporary folder first and moves it into place, refuses to overwrite an existing folder and refuses a linked folder.
+Evidence goes to `evidence/<UTC timestamp>/`. The folder is in `.gitignore`. The script writes the files to a temporary folder first and moves it into place, refuses to overwrite an existing folder and refuses a linked evidence folder. A linked parent folder is allowed. The evidence folder and its name are checked before the script creates anything on the account, so a bad folder never costs the evidence of a finished run. The files are created with mode 0600 and `O_EXCL`.
 
 | File | Content |
 | --- | --- |
@@ -95,7 +99,7 @@ Evidence goes to `evidence/<UTC timestamp>/`. The folder is in `.gitignore`. The
 | `warehouse_usage.json` | An upper bound in credits computed from the wall time of the run and `credits.toml` (this is a bound computed here, not billing data), and the credits read from `SNOWFLAKE.ACCOUNT_USAGE` if the role can read the view |
 | `screenshots.md` | Seven screens to capture by hand in the Snowflake web interface |
 
-The account, user, region, password, key path, home folder and the two local data folders are replaced by placeholders (`<ACCOUNT>`, `<USER>`, `<REGION>`, `<SECRET>`, `<KEY_PATH>`, `<HOME>`, `<DATA_DIR>`, `<PACKAGE_DIR>`) before anything is written. If a value survives the replacement the script refuses to write. The scrub is a text match: a value that is changed by the server (for example a lower case user name shown in upper case) is matched without regard to case, but any other change is not matched. Read the files before you share them.
+The account, user, region, password, key path, home folder and the two local data folders are replaced by placeholders (`<ACCOUNT>`, `<USER>`, `<REGION>`, `<SECRET>`, `<KEY_PATH>`, `<HOME>`, `<DATA_DIR>`, `<PACKAGE_DIR>`) before anything is written. If a value survives the replacement the script refuses to write. A value shorter than 2 characters, or one with no letter or digit (a home folder of `/`, for example), is not scrubbed. The labels are put in with one pass, so a user named `account` does not change a placeholder. The scrub is a text match: a value that is changed by the server (for example a lower case user name shown in upper case) is matched without regard to case, but any other change is not matched. Read the files before you share them.
 
 ## What a result should look like
 

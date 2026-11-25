@@ -125,7 +125,7 @@ def test_placeholders_in_the_doc_are_the_scrub_labels() -> None:
         }
     )
     scrub = run.scrubber(config, {"<DATA_DIR>": "/x", "<PACKAGE_DIR>": "/y"})
-    labels = {label for _, label in scrub.patterns}
+    labels = set(scrub.labels)
     line = next(x for x in DOC.splitlines() if x.startswith("The account, user"))
     assert set(re.findall(r"`(<[A-Z_]+>)`", line)) == labels
 

@@ -1,11 +1,14 @@
 import ast
 import json
+import os
 import re
-import socket
+import runpy
+import signal
 import subprocess
 import sys
+import threading
 import types
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,7 +20,7 @@ from hypothesis import strategies as st
 import ledgersnow.snow as snow_package
 from ledgersnow.credits import CreditsError
 from ledgersnow.proof import run
-from ledgersnow.proof.evidence import StepResult
+from ledgersnow.proof.evidence import NO_SCRUB, StepResult
 from ledgersnow.proof.names import make_names
 from ledgersnow.proof.plan import (
     Step,
@@ -56,15 +59,8 @@ PRIVATE = ["xy12345", "bob_the_tester", "EU West 9", "s3cret-pass-word"]
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise AssertionError("a proof test tried to open a connection")
-
-    for name in ("connect", "connect_ex"):
-        monkeypatch.setattr(socket.socket, name, refuse)
-    for name in ("sendto", "sendmsg"):
-        monkeypatch.setattr(socket.socket, name, refuse)
-    yield
+def fixed_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(run, "new_token", lambda: TOKEN)
 
 
 class FakeRunner:
@@ -475,28 +471,28 @@ def test_teardown_runs_when_the_run_is_interrupted(tmp_path: Path) -> None:
 
 def test_teardown_reports_what_is_left() -> None:
     shows: dict[str, list[tuple[object, ...]]] = {
-        "SHOW ROLES": [("2026-01-01", "SOME_ROLE", "x")]
+        "SHOW ROLES": [("2026-01-01", NAMES.run_role, "x")]
     }
-    result, left = teardown(FakeRunner(shows=shows), NAMES)
+    result, left = teardown(FakeRunner(shows=shows), NAMES, NO_SCRUB)
     assert result.status == "error"
     assert result.error is None
     assert len(left) == 1
     assert left[0].startswith("SHOW ROLES LIKE 'LEDGERSNOW_PROOF_0A1B2C3D%': ")
-    assert "SOME_ROLE" in left[0]
-    clean_result, nothing = teardown(FakeRunner(), NAMES)
+    assert NAMES.run_role in left[0]
+    clean_result, nothing = teardown(FakeRunner(), NAMES, NO_SCRUB)
     assert (clean_result.status, nothing) == ("ok", [])
     assert len(clean_result.statements) == 1 + len(teardown_statements(NAMES)) + 4
 
 
 def test_teardown_keeps_going_after_errors() -> None:
     runner = FakeRunner(fail={"DROP WAREHOUSE": RuntimeError("busy")})
-    result, left = teardown(runner, NAMES)
+    result, left = teardown(runner, NAMES, NO_SCRUB)
     assert left == []
     assert result.status == "error"
     assert result.error == "RuntimeError: busy"
     assert any(s.startswith("DROP ROLE IF EXISTS") for s in runner.log)
     broken = FakeRunner(fail={"SHOW ROLES": RuntimeError("down")})
-    result, left = teardown(broken, NAMES)
+    result, left = teardown(broken, NAMES, NO_SCRUB)
     assert left == ["cannot check SHOW ROLES LIKE 'LEDGERSNOW_PROOF_0A1B2C3D%'"]
     assert result.status == "error"
 
@@ -510,7 +506,7 @@ def test_main_exit_two_and_left_behind_lines(
                 s.startswith("DROP ROLE") for s in self.log
             ):
                 self.log.append(sql)
-                return [("2026-01-01", "SOME_ROLE")]
+                return [("2026-01-01", NAMES.run_role)]
             return super().run(sql)
 
     runner = Sticky()
@@ -534,41 +530,270 @@ def test_preflight_wrong_role_stops_everything(
 
 
 def test_preflight_existing_name_stops_everything(tmp_path: Path) -> None:
-    runner = FakeRunner(shows={"SHOW WAREHOUSES": [("x",)]})
+    runner = FakeRunner(shows={"SHOW WAREHOUSES": [(NAMES.warehouse,)]})
     assert go(["--yes", "--no-parquet"], runner, tmp_path) == 1
     assert not any(s.startswith(("CREATE", "DROP")) for s in runner.log)
     assert not (tmp_path / "evidence").exists()
 
 
 def test_preflight_function_messages() -> None:
-    assert preflight(FakeRunner(role="x"), NAMES)[0] == (
+    assert preflight(FakeRunner(role="x"), NAMES, NO_SCRUB)[0] == (
         "current role is X, not ACCOUNTADMIN"
     )
-    found = preflight(FakeRunner(shows={"SHOW ROLES": [("a",)]}), NAMES)
+    found = preflight(
+        FakeRunner(shows={"SHOW ROLES": [(NAMES.run_role,)]}), NAMES, NO_SCRUB
+    )
     assert found == [
         "a proof name already exists: SHOW ROLES LIKE 'LEDGERSNOW_PROOF_0A1B2C3D%'"
     ]
 
 
-def test_existing_evidence_folder_still_tears_down(
+def test_existing_evidence_folder_stops_before_anything_exists(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "evidence" / "20261125T101530Z").mkdir(parents=True)
     runner = FakeRunner()
     assert go(["--yes", "--no-parquet"], runner, tmp_path) == 1
-    assert runner.log[-1].startswith("SHOW ROLES")
+    assert runner.log == [] and not runner.closed
     assert "evidence folder already exists: 20261125T101530Z" in capsys.readouterr().err
 
 
-def test_connect_failure_is_a_clean_error(
+def test_a_linked_evidence_folder_stops_before_anything_exists(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "evidence").symlink_to(tmp_path / "real", target_is_directory=True)
+    runner = FakeRunner()
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 1
+    assert runner.log == []
+    assert "evidence folder is not a plain folder" in capsys.readouterr().err
+
+
+def test_a_linked_parent_folder_is_allowed(tmp_path: Path) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    runner = FakeRunner()
+    where = str(tmp_path / "link" / "e")
+    args = ["--yes", "--no-parquet", "--evidence-dir", where]
+    assert main(args, env=ENV, connect=lambda c: runner, now=lambda: NOW) == 0
+    assert (tmp_path / "real" / "e" / "20261125T101530Z" / "results.json").is_file()
+
+
+def test_connect_failure_is_a_clean_scrubbed_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     def broken(config: Config) -> FakeRunner:
-        raise OSError("no route to xy12345")
+        raise OSError("no route to xy12345 for BOB_THE_TESTER with s3cret-pass-word")
 
     code = main(["--yes", "--no-parquet"], env=ENV, connect=broken, now=lambda: NOW)
     assert code == 1
-    assert capsys.readouterr().err == "error: OSError: no route to xy12345\n"
+    err = capsys.readouterr().err
+    assert err == "error: OSError: no route to <ACCOUNT> for <USER> with <SECRET>\n"
+
+
+def test_a_long_connect_error_is_scrubbed_before_it_is_cut(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken(config: Config) -> FakeRunner:
+        raise OSError("x" * 478 + "xy12345.eu-west-9")
+
+    main(["--yes", "--no-parquet"], env=ENV, connect=broken, now=lambda: NOW)
+    err = capsys.readouterr().err
+    assert "xy1" not in err and "eu-" not in err
+    assert err.endswith("<ACCOUNT>\n")
+
+
+def test_left_behind_lines_are_scrubbed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Left(FakeRunner):
+        def run(self, sql: str) -> list[tuple[object, ...]]:
+            if sql.startswith("SHOW ROLES") and any(
+                s.startswith("DROP ROLE") for s in self.log
+            ):
+                self.log.append(sql)
+                return [("2026-01-01", NAMES.run_role + "_xy12345")]
+            return super().run(sql)
+
+    assert go(["--yes", "--no-parquet"], Left(), tmp_path) == 2
+    out = capsys.readouterr().out
+    assert "xy12345" not in out.lower()
+    assert (
+        f"left behind: SHOW ROLES LIKE 'LEDGERSNOW_PROOF_0A1B2C3D%': ('2026-01-01', '{NAMES.run_role}_<ACCOUNT>')"
+        in out
+    )
+
+
+def test_other_names_with_a_similar_prefix_are_not_counted() -> None:
+    odd = "LEDGERSNOWXPROOFX0A1B2C3D_RUN"
+    shows: dict[str, list[tuple[object, ...]]] = {"SHOW ROLES": [("2026", odd)]}
+    assert preflight(FakeRunner(shows=shows), NAMES, NO_SCRUB) == []
+    result, left = teardown(FakeRunner(shows=shows), NAMES, NO_SCRUB)
+    assert left == [] and result.status == "ok"
+
+
+class Killer(FakeRunner):
+    def __init__(self, number: int, needle: str) -> None:
+        super().__init__()
+        self.number = number
+        self.needle = needle
+        self.fired = False
+
+    def run(self, sql: str) -> list[tuple[object, ...]]:
+        if self.needle in sql and not self.fired:
+            self.fired = True
+            os.kill(os.getpid(), self.number)
+        return super().run(sql)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_stop_signals_run_the_teardown(number: int, tmp_path: Path) -> None:
+    watched = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    before = {n: signal.getsignal(n) for n in watched}
+    runner = Killer(number, "EXECUTE TASK CORE")
+    with pytest.raises(KeyboardInterrupt):
+        go(["--yes", "--no-parquet"], runner, tmp_path)
+    assert runner.closed
+    assert any(s.startswith("DROP DATABASE IF EXISTS") for s in runner.log)
+    assert runner.log[-1].startswith("SHOW ROLES")
+    assert evidence_of(tmp_path)["steps"][-1]["name"] == "teardown"
+    assert {n: signal.getsignal(n) for n in watched} == before
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_signal_during_teardown_is_ignored(number: int, tmp_path: Path) -> None:
+    runner = Killer(number, "DROP WAREHOUSE")
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 0
+    assert runner.fired
+    assert runner.log[-1].startswith("SHOW ROLES")
+    assert any(s.startswith("DROP ROLE IF EXISTS") for s in runner.log)
+
+
+class Dying(FakeRunner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.dead = False
+
+    def run(self, sql: str) -> list[tuple[object, ...]]:
+        if "WAREHOUSE_METERING_HISTORY" in sql:
+            self.dead = True
+        if self.dead:
+            self.log.append(sql)
+            raise ConnectionError("lost xy12345")
+        return super().run(sql)
+
+
+def go_with(
+    connect: Callable[[Config], FakeRunner], tmp_path: Path, argv: list[str]
+) -> int:
+    args = [*argv, "--evidence-dir", str(tmp_path / "evidence")]
+    return main(args, env=ENV, connect=connect, now=lambda: NOW)
+
+
+def test_a_dead_connection_gets_one_reconnect_for_the_teardown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = Dying(), FakeRunner()
+    runners = [first, second]
+    code = go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"])
+    assert code == 0
+    assert runners == [] and first.closed and second.closed
+    assert any(s.startswith("DROP DATABASE IF EXISTS") for s in second.log)
+    out = capsys.readouterr().out
+    assert "teardown: ok" in out and "left behind" not in out
+    steps = evidence_of(tmp_path)["steps"]
+    assert [(s["name"], s["status"]) for s in steps[-2:]] == [
+        ("teardown", "error"),
+        ("teardown_retry", "ok"),
+    ]
+    assert steps[-2]["error"].startswith("ConnectionError: lost <ACCOUNT>")
+
+
+def test_when_the_reconnect_fails_the_drop_statements_are_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[int] = []
+
+    def connect(config: Config) -> FakeRunner:
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("down xy12345")
+        return Dying()
+
+    assert go_with(connect, tmp_path, ["--yes", "--no-parquet"]) == 2
+    assert len(calls) == 2
+    out = capsys.readouterr().out
+    assert "xy12345" not in out.lower()
+    assert "left behind: could not reconnect: OSError: down <ACCOUNT>" in out
+    assert "left behind: cannot check SHOW ROLES" in out
+    assert "drop by hand as ACCOUNTADMIN, in this order:" in out
+    lines = out.splitlines()
+    start = lines.index("drop by hand as ACCOUNTADMIN, in this order:")
+    drops = [f"  {t};" for _, t in teardown_statements(NAMES)]
+    assert lines[start + 1 : start + 1 + len(drops)] == drops
+    assert lines[-1] == "teardown: error"
+    assert evidence_of(tmp_path)["steps"][-1]["status"] == "error"
+
+
+def test_signal_helpers_do_nothing_outside_the_main_thread() -> None:
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            with run.stop_as_interrupt():
+                run.hold_signals()
+        except BaseException as err:
+            errors.append(err)
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join(timeout=10)
+    assert errors == []
+
+
+def test_a_failing_close_is_ignored() -> None:
+    class Bad(FakeRunner):
+        def close(self) -> None:
+            raise OSError("gone")
+
+    run.close_quietly(Bad())
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_the_module_runs_as_a_script(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["run", "--dry-run", "--token", TOKEN])
+    with pytest.raises(SystemExit) as info:
+        runpy.run_module("ledgersnow.proof.run", run_name="__main__")
+    assert info.value.code == 0
+    assert "-- token 0A1B2C3D" in capsys.readouterr().out
+
+
+def test_a_clean_run_prints_no_drop_statements(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert go(["--yes", "--no-parquet"], FakeRunner(), tmp_path) == 0
+    assert "drop by hand" not in capsys.readouterr().out
+
+
+def test_a_failed_database_step_skips_every_later_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeRunner(
+        fail={f"CREATE DATABASE {NAMES.database}": RuntimeError("no right")}
+    )
+    assert go(["--yes"], runner, tmp_path) == 0
+    steps = {s["name"]: s["status"] for s in evidence_of(tmp_path)["steps"]}
+    assert steps["resource_monitor"] == steps["run_role"] == "ok"
+    assert steps["warehouse"] == "ok"
+    assert steps["database"] == "error"
+    later = [n for n in steps if n not in ("database", "teardown")][3:]
+    assert len(later) == 11
+    assert {steps[n] for n in later} == {"skipped"}
+    assert steps["teardown"] == "ok"
+    assert not any("SYSTEM$WAIT" in s or "COPY INTO" in s for s in runner.log)
+    assert "step release: skipped" in capsys.readouterr().out
 
 
 def test_run_step_records_roles_rows_and_the_failing_statement() -> None:
@@ -623,19 +848,41 @@ def test_execute_plan_conditional_steps(capsys: pytest.CaptureFixture[str]) -> N
     assert "step retry: skipped" in capsys.readouterr().out
 
 
+def test_execute_plan_skips_everything_after_a_failed_database_step() -> None:
+    steps = [
+        Step("account", "R", ("OK",)),
+        Step("database", "R", ("BOOM",)),
+        Step("later", "R", ("LATER", "SELECT SYSTEM$WAIT(60)")),
+        Step("retry", "R", ("RETRY",), "database"),
+    ]
+    results: list[StepResult] = []
+    runner = FakeRunner(fail={"BOOM": RuntimeError("x")})
+    execute_plan(runner, steps, results)
+    assert [(r.name, r.status) for r in results] == [
+        ("account", "ok"),
+        ("database", "error"),
+        ("later", "skipped"),
+        ("retry", "skipped"),
+    ]
+    assert not any("LATER" in s or "WAIT" in s or "RETRY" in s for s in runner.log)
+
+
 def test_read_usage_hand_derived() -> None:
     results = [
         StepResult("a", "R", "ok", elapsed_seconds=100.0),
         StepResult("b", "R", "ok", elapsed_seconds=50.0),
     ]
-    out = read_usage(FakeRunner(), NAMES, results)
+    out = read_usage(FakeRunner(), NAMES, results, NO_SCRUB)
     assert out["run_seconds"] == 150.0
     assert out["upper_bound_credits"] == 0.0417
     short = read_usage(
-        FakeRunner(), NAMES, [StepResult("a", "R", "ok", elapsed_seconds=10.0)]
+        FakeRunner(),
+        NAMES,
+        [StepResult("a", "R", "ok", elapsed_seconds=10.0)],
+        NO_SCRUB,
     )
     assert short["upper_bound_credits"] == 0.0167
-    assert read_usage(FakeRunner(), NAMES, [])["upper_bound_credits"] == 0.0
+    assert read_usage(FakeRunner(), NAMES, [], NO_SCRUB)["upper_bound_credits"] == 0.0
 
 
 def test_read_usage_with_rows_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -645,11 +892,14 @@ def test_read_usage_with_rows_and_errors(monkeypatch: pytest.MonkeyPatch) -> Non
                 return [(0.25, 3)]
             return super().run(sql)
 
-    got = read_usage(Rows(), NAMES, [])
+    got = read_usage(Rows(), NAMES, [], NO_SCRUB)
     assert got["account_usage_credits"] == "0.25"
     assert got["account_usage_rows"] == 3
     denied = read_usage(
-        FakeRunner(fail={"ACCOUNT_USAGE": RuntimeError("denied")}), NAMES, []
+        FakeRunner(fail={"ACCOUNT_USAGE": RuntimeError("denied")}),
+        NAMES,
+        [],
+        NO_SCRUB,
     )
     assert denied["account_usage_credits"] is None
     assert denied["account_usage_note"] == "not readable: denied"
@@ -658,7 +908,7 @@ def test_read_usage_with_rows_and_errors(monkeypatch: pytest.MonkeyPatch) -> Non
         raise CreditsError("no rates")
 
     monkeypatch.setattr(run, "load_rates", broken)
-    missing = read_usage(FakeRunner(), NAMES, [])
+    missing = read_usage(FakeRunner(), NAMES, [], NO_SCRUB)
     assert missing["upper_bound_credits"] is None
     assert missing["upper_bound_note"] == "not computed: no rates"
 

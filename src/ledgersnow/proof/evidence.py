@@ -34,12 +34,12 @@ class EvidenceError(ValueError):
     pass
 
 
-def clean(text: object, limit: int = MAX_ERROR) -> str:
+def clean(text: object, scrub: "Scrubber", limit: int = MAX_ERROR) -> str:
     raw = str(text).encode("unicode_escape").decode("ascii")
-    return raw[:limit]
+    return scrub.text(raw)[:limit]
 
 
-def cell(value: object) -> str | int | float | bool | None:
+def cell(value: object, scrub: "Scrubber") -> str | int | float | bool | None:
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int) and abs(value) < BIG_INT:
@@ -48,7 +48,7 @@ def cell(value: object) -> str | int | float | bool | None:
         return value
     if isinstance(value, datetime):
         return value.isoformat()
-    return clean(value, MAX_CELL)
+    return clean(value, scrub, MAX_CELL)
 
 
 @dataclass(frozen=True)
@@ -70,30 +70,37 @@ class StepResult:
 
 class Scrubber:
     def __init__(self, replacements: Mapping[str, str | Sequence[str]]) -> None:
+        self.labels = tuple(replacements)
         pairs: list[tuple[str, str]] = []
         for label, found in replacements.items():
             for value in [found] if isinstance(found, str) else found:
-                if not value:
+                if len(value) < 2 or not any(c.isalnum() for c in value):
                     continue
                 pairs.append((value, label))
                 escaped = value.encode("unicode_escape").decode("ascii")
                 if escaped != value:
                     pairs.append((escaped, label))
         pairs.sort(key=lambda pair: len(pair[0]), reverse=True)
-        self.patterns: list[tuple[re.Pattern[str], str]] = []
-        for value, label in pairs:
+        self.names = [label for _, label in pairs]
+        bodies = []
+        for number, (value, _) in enumerate(pairs):
             body = re.escape(value)
             if len(value) < 4:
                 body = rf"(?<![A-Za-z0-9_]){body}(?![A-Za-z0-9_])"
-            self.patterns.append((re.compile(body, re.IGNORECASE), label))
+            bodies.append(f"(?P<g{number}>{body})")
+        self.pattern = re.compile("|".join(bodies) or "(?!)", re.IGNORECASE)
+        marks = "|".join(re.escape(label) for label in self.labels)
+        self.marks = re.compile(marks or "(?!)")
+
+    def _label(self, found: re.Match[str]) -> str:
+        return self.names[int((found.lastgroup or "g0")[1:])]
 
     def text(self, value: str) -> str:
-        for pattern, label in self.patterns:
-            value = pattern.sub(label, value)
-        return value
+        return self.pattern.sub(self._label, value)
 
     def leaks(self, value: str) -> bool:
-        return any(p.search(value) for p, _ in self.patterns)
+        hidden = self.marks.sub(lambda m: "\x00" * len(m.group()), value)
+        return self.pattern.search(hidden) is not None
 
     def data(self, value: object) -> object:
         if isinstance(value, str):
@@ -105,22 +112,25 @@ class Scrubber:
         return value
 
 
-def _statement(item: StatementResult) -> dict[str, object]:
+NO_SCRUB = Scrubber({})
+
+
+def _statement(item: StatementResult, scrub: Scrubber) -> dict[str, object]:
     return {
         "sql": item.sql,
         "row_count": item.row_count,
-        "rows": [[cell(c) for c in row] for row in item.rows[:MAX_ROWS]],
+        "rows": [[cell(c, scrub) for c in row] for row in item.rows[:MAX_ROWS]],
     }
 
 
-def _step(step: StepResult) -> dict[str, object]:
+def _step(step: StepResult, scrub: Scrubber) -> dict[str, object]:
     return {
         "name": step.name,
         "role": step.role,
         "status": step.status,
         "elapsed_seconds": round(step.elapsed_seconds, 3),
-        "error": None if step.error is None else clean(step.error),
-        "statements": [_statement(s) for s in step.statements],
+        "error": None if step.error is None else clean(step.error, scrub),
+        "statements": [_statement(s, scrub) for s in step.statements],
     }
 
 
@@ -143,7 +153,7 @@ def results_text(
         "token": token,
         "started_utc": started.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "expected_journal_lines": dict(expected),
-        "steps": [_step(s) for s in steps],
+        "steps": [_step(s, scrub) for s in steps],
     }
     return render_json(data, scrub)
 
@@ -160,26 +170,33 @@ def stamp_name(stamp: datetime) -> str:
     return stamp.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _plain_dir(path: Path, label: str) -> None:
+def _plain_dir(path: Path, label: str, *, follow: bool) -> None:
     try:
-        info = path.lstat()
+        info = path.stat() if follow else path.lstat()
     except OSError as err:
         raise EvidenceError(f"cannot read {label}: {err.strerror}") from err
     if not stat.S_ISDIR(info.st_mode):
         raise EvidenceError(f"{label} is not a plain folder")
 
 
-def write_evidence(base: Path, stamp: datetime, files: Mapping[str, str]) -> Path:
-    if set(files) != set(FILE_NAMES):
-        raise EvidenceError("evidence needs exactly the three known files")
+def check_evidence_dir(base: Path, stamp: datetime) -> Path:
     name = stamp_name(stamp)
-    _plain_dir(base.parent, "evidence parent")
-    if not os.path.lexists(base):
-        base.mkdir()
-    _plain_dir(base, "evidence folder")
+    _plain_dir(base.parent, "evidence parent", follow=True)
+    if os.path.lexists(base):
+        _plain_dir(base, "evidence folder", follow=False)
     final = base / name
     if os.path.lexists(final):
         raise EvidenceError(f"evidence folder already exists: {name}")
+    return final
+
+
+def write_evidence(base: Path, stamp: datetime, files: Mapping[str, str]) -> Path:
+    if set(files) != set(FILE_NAMES):
+        raise EvidenceError("evidence needs exactly the three known files")
+    final = check_evidence_dir(base, stamp)
+    if not os.path.lexists(base):
+        base.mkdir()
+    name = final.name
     work = base / f".tmp-{name}"
     work.mkdir()
     made: list[Path] = []
@@ -194,6 +211,9 @@ def write_evidence(base: Path, stamp: datetime, files: Mapping[str, str]) -> Pat
     except BaseException:
         for path in made:
             path.unlink(missing_ok=True)
-        work.rmdir()
+        try:
+            work.rmdir()
+        except OSError:
+            pass
         raise
     return final

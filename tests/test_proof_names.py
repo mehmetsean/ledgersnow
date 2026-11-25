@@ -114,6 +114,15 @@ def test_rename_leaves_longer_words_alone() -> None:
         assert rename(word, names) == word
 
 
+def test_rename_leaves_words_that_touch_a_dollar_sign() -> None:
+    names = make_names(TOKEN)
+    for word in ["LEDGER_WH$X", "$LEDGER_WH", "A$LEDGER_WH", "LEDGER_WH$"]:
+        assert rename(word, names) == word
+    one = "LEDGERSNOW_PROOF_0A1B2C3D_WH"
+    assert rename("a LEDGER_WH$ b LEDGER_WH", names) == f"a LEDGER_WH$ b {one}"
+    assert rename("(LEDGER_WH)", names) == f"({one})"
+
+
 def test_rename_does_not_rescan_a_replacement() -> None:
     names = make_names(TOKEN)
     once = rename("LEDGER_WH", names)

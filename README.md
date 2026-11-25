@@ -27,7 +27,7 @@ The demo loads 304 journal lines in 3 batches (78, 96, 130), seed 42, three mont
 
 ### Proof script
 
-`docs/proof.md` has the commands, the variables, one table per step and the expected values. The plan has 15 steps and 183 statements (the dry run prints them; `make check` recomputes both numbers). A run creates one database, two clones, one warehouse, one resource monitor and nine roles with a random 8 digit hex token in their names, drops them in a `finally` block, and writes `evidence/<UTC time>/` with the account, user and region replaced by placeholders. The script reads credentials from environment variables only, and it stops before it creates anything unless `--yes` is given. The tests of the script run it against a fake connection and do not import `snowflake.connector`, and a test checks that. [docs/adr/0010-proof-script.md](docs/adr/0010-proof-script.md) holds the design.
+`docs/proof.md` has the commands, the variables, one table per step and the expected values. The plan has 15 steps and 183 statements (the statements inside the steps, not counting the `USE ROLE` line of each step, the preflight checks, the usage query and the teardown; the dry run prints all of them, and `make check` recomputes both numbers). A run creates one database, two clones, one warehouse, one resource monitor and nine roles with a random 8 digit hex token in their names, drops them in a `finally` block, and writes `evidence/<UTC time>/` with the account, user and region replaced by placeholders. The script reads credentials from environment variables only, and it stops before it creates anything unless `--yes` is given. The tests of the script run it against a fake connection and do not import `snowflake.connector`, and a test checks that. [docs/adr/0010-proof-script.md](docs/adr/0010-proof-script.md) holds the design.
 
 ### Other commands
 
@@ -71,7 +71,7 @@ To run the benchmark (DuckDB on this machine, not Snowflake):
 .venv/bin/python benchmarks/run.py --sizes medium --months 12
 ```
 
-It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run: in [docs/benchmark.md](docs/benchmark.md) the full rebuild took between 1.0 and 3.3 times as long as the incremental path across six sets, and the ratio was larger for the larger sets. Treat the time ratio as a rough range.
+It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run: in [docs/benchmark.md](docs/benchmark.md) the full rebuild took between 1.0 and 3.3 times as long as the incremental path across six sets. `make check` compares this range with the table in that file. Treat the time ratio as a rough range.
 
 ## What ran locally and what did not
 

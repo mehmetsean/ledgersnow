@@ -219,7 +219,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 7. Read a demo table as of 10 seconds ago, clone the database, clone it as of 10 seconds ago, read the policy references of the masked table in the source and in the clone, drop the demo table and `UNDROP` it. Retention stays at the default of 1 day.
 8. Every step runs inside its own try block. A failure (for example a feature the edition lacks) is recorded with the error text and the script goes on.
 9. Evidence is written to `evidence/<UTC timestamp>/`: `results.json` (step name, role used, status, row counts, query text, result rows capped at 50, elapsed seconds), `warehouse_usage.json` and `screenshots.md`. Account name, user, region and local folders are replaced by placeholders before writing.
-10. Teardown runs in a `finally` block: suspend tasks, drop the databases, warehouse, resource monitor and roles, then `SHOW` queries prove they are gone, and the script prints what is left if anything is.
+10. Teardown runs in a `finally` block: drop the databases, warehouse, resource monitor and roles, then `SHOW` queries prove they are gone, and the script prints what is left if anything is.
 
 The proof script does not create the storage integration, because that needs `ACCOUNTADMIN` or the `CREATE INTEGRATION` privilege. It also skips the ops SQL, the JSON copy and the external stage: the ops queries need account usage views and history that a fresh account may not hold, the JSON copy is a local harness file, and the external stage needs a cloud account.
 

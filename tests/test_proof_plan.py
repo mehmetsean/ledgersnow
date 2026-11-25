@@ -278,11 +278,8 @@ def test_teardown_drops_every_name_in_a_safe_order() -> None:
     drops = plan.teardown_statements(NAMES)
     assert all(role == "ACCOUNTADMIN" for role, _ in drops)
     texts = [t for _, t in drops]
-    assert texts[:2] == [
-        "ALTER TASK IF EXISTS LEDGERSNOW_PROOF_0A1B2C3D.CORE.task_ledger_root SUSPEND",
-        "ALTER TASK IF EXISTS LEDGERSNOW_PROOF_0A1B2C3D.CORE.task_merge_journal_lines SUSPEND",
-    ]
-    dropped = [t.split()[-1] for t in texts[2:]]
+    assert not any("ALTER" in t or "TASK" in t for t in texts)
+    dropped = [t.split()[-1] for t in texts]
     assert sorted(dropped) == sorted(NAMES.every_name())
     assert dropped[-1] == NAMES.run_role
     assert dropped[:3] == [NAMES.clone_past, NAMES.clone, NAMES.database]
@@ -362,6 +359,48 @@ def test_change_capture_statements(steps: list[Step]) -> None:
         "SELECT SYSTEM$STREAM_HAS_DATA('RAW.JOURNAL_LINES_STREAM') AS has_data_after"
     )
     assert before < run < after
+
+
+def test_task_history_read_is_limited_and_newest_first(steps: list[Step]) -> None:
+    step = next(s for s in steps if s.name == "change_capture")
+    (text,) = [t for t in step.statements if "TASK_HISTORY" in t]
+    assert text == (
+        "SELECT name, state, error_message FROM TABLE("
+        "INFORMATION_SCHEMA.TASK_HISTORY(RESULT_LIMIT => 20)) "
+        "ORDER BY scheduled_time DESC"
+    )
+
+
+def test_ownership_move_copies_the_current_grants(steps: list[Step]) -> None:
+    move = next(s for s in steps[2].statements if "OWNERSHIP" in s)
+    assert move == (
+        f"GRANT OWNERSHIP ON WAREHOUSE {NAMES.warehouse} TO ROLE "
+        f"{NAMES.run_role} COPY CURRENT GRANTS"
+    )
+
+
+def test_each_role_query_counts_masked_rows(steps: list[Step]) -> None:
+    step = next(s for s in steps if s.name == "security")
+    queries = [
+        t for t in step.statements if t.startswith("SELECT COUNT(*) AS rows_seen,")
+    ]
+    want = (
+        "SELECT COUNT(*) AS rows_seen, COUNT_IF(created_by = '***MASKED***') AS "
+        "masked_rows, COUNT(DISTINCT source_type) AS source_types FROM "
+        "LEDGERSNOW_PROOF_0A1B2C3D.MART.FCT_GL_LINE"
+    )
+    assert queries == [want, want, want]
+
+
+def test_found_rows_matches_the_prefix_not_the_underscore_pattern() -> None:
+    mine = ("2026", NAMES.run_role)
+    other = ("2026", "LEDGERSNOWXPROOFX0A1B2C3D_RUN")
+    lower = ("2026", NAMES.warehouse.lower())
+    assert plan.found_rows(NAMES, [mine, other, lower]) == [mine, lower]
+    assert plan.found_rows(NAMES, [(NAMES.database,), ("x", "y", NAMES.database)]) == [
+        (NAMES.database,)
+    ]
+    assert plan.found_rows(NAMES, []) == []
 
 
 def test_snowpark_step(steps: list[Step], data: DataFiles) -> None:

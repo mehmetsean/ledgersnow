@@ -1,7 +1,7 @@
 import importlib.util
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -131,6 +131,13 @@ def exists_statements(names: ProofNames) -> list[str]:
     ]
 
 
+def found_rows(
+    names: ProofNames, rows: Sequence[tuple[object, ...]]
+) -> list[tuple[object, ...]]:
+    prefix = names.database.upper()
+    return [r for r in rows if any(str(c).upper().startswith(prefix) for c in r[:2])]
+
+
 def preflight_statements(names: ProofNames) -> list[str]:
     return ["SELECT CURRENT_ROLE()"] + exists_statements(names)
 
@@ -170,13 +177,7 @@ def usage_statement(names: ProofNames) -> str:
 
 
 def teardown_statements(names: ProofNames) -> list[tuple[str, str]]:
-    root = "CORE.task_ledger_root"
-    child = "CORE.task_merge_journal_lines"
-    db = names.database
-    out = [
-        (ACCOUNT_ROLE, f"ALTER TASK IF EXISTS {db}.{root} SUSPEND"),
-        (ACCOUNT_ROLE, f"ALTER TASK IF EXISTS {db}.{child} SUSPEND"),
-    ]
+    out: list[tuple[str, str]] = []
     for name in (names.clone_past, names.clone, names.database):
         out.append((ACCOUNT_ROLE, f"DROP DATABASE IF EXISTS {name}"))
     out.append((ACCOUNT_ROLE, f"DROP WAREHOUSE IF EXISTS {names.warehouse}"))
