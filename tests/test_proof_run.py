@@ -280,13 +280,13 @@ def test_dry_run_prints_the_whole_plan(
     assert lines[2] == "-- preflight (ACCOUNTADMIN)"
     assert lines[3] == "SELECT CURRENT_ROLE();"
     heads = [x for x in lines if x.startswith("-- step ")]
-    assert len(heads) == 15
+    assert len(heads) == 17
     assert heads[0] == "-- step resource_monitor (role ACCOUNTADMIN)"
     assert heads[6] == (
         f"-- step dynamic_table_auto (role {NAMES.run_role}, "
         "only if dynamic_table_incremental failed)"
     )
-    assert heads[-1] == f"-- step release (role {NAMES.run_role})"
+    assert heads[-1] == f"-- step undrop (role {NAMES.run_role})"
     assert lines[-4:] == [f"{s};" for s in exists_statements(NAMES)]
     code_lines = [x for x in lines if not x.startswith("--")]
     joined = "\n".join(lines)
@@ -305,7 +305,7 @@ def test_dry_run_prints_the_whole_plan(
 def test_dry_run_header_and_teardown_tail(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--dry-run", "--token", TOKEN, "--no-parquet"], env={}) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len([x for x in lines if x.startswith("-- step ")]) == 14
+    assert len([x for x in lines if x.startswith("-- step ")]) == 16
     start = lines.index("-- teardown (ACCOUNTADMIN, runs in a finally block)")
     drops = [t for _, t in teardown_statements(NAMES)]
     assert lines[start + 1 : start + 1 + len(drops)] == [f"{t};" for t in drops]
@@ -323,9 +323,24 @@ def test_render_plan_marks_conditional_steps() -> None:
     lines = render_plan(NAMES, steps)
     assert "-- step a (role R1)" in lines
     assert "-- step b (role R2, only if a failed)" in lines
-    assert lines[lines.index("-- step b (role R2, only if a failed)") + 1] == (
-        "USE ROLE R2;"
-    )
+    at = lines.index("-- step b (role R2, only if a failed)")
+    assert lines[at + 1 : at + 4] == [
+        "USE ROLE R2;",
+        "USE SECONDARY ROLES NONE;",
+        "SELECT 2;",
+    ]
+
+
+def test_dry_run_has_secondary_roles_off_after_every_step_role(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--dry-run", "--token", TOKEN], env={}) == 0
+    lines = capsys.readouterr().out.splitlines()
+    heads = [i for i, x in enumerate(lines) if x.startswith("-- step ")]
+    assert len(heads) == 17
+    for at in heads:
+        assert lines[at + 1].startswith("USE ROLE ")
+        assert lines[at + 2] == "USE SECONDARY ROLES NONE;"
 
 
 @pytest.mark.parametrize(
@@ -393,11 +408,11 @@ def test_full_run_writes_scrubbed_evidence(
     out = capsys.readouterr().out
     assert runner.closed
     names = [x for x in out.splitlines() if x.startswith("step ")]
-    assert len(names) == 15
+    assert len(names) == 17
     assert "step dynamic_table_auto: skipped" in names
-    assert "step release: ok" in names
+    assert "step undrop: ok" in names
     assert "teardown: ok" in out
-    assert "steps ok: 15, steps with an error: 0" in out
+    assert "steps ok: 17, steps with an error: 0" in out
     assert runner.log[0] == "SELECT CURRENT_ROLE()"
     assert runner.log[4].startswith("SHOW ROLES LIKE 'LEDGERSNOW_PROOF_")
     drops = [s for s in runner.log if s.startswith("DROP ") and " IF EXISTS " in s]
@@ -406,10 +421,10 @@ def test_full_run_writes_scrubbed_evidence(
     data = evidence_of(tmp_path)
     steps = data["steps"]
     assert [s["name"] for s in steps][-1] == "teardown"
-    assert len(steps) == 16
+    assert len(steps) == 18
     statuses = {s["name"]: s["status"] for s in steps}
     assert statuses["dynamic_table_auto"] == "skipped"
-    assert list(statuses.values()).count("ok") == 15
+    assert list(statuses.values()).count("ok") == 17
     assert data["expected_journal_lines"].keys() == {"2025-01", "2025-02", "2025-03"}
     folder = next((tmp_path / "evidence").iterdir())
     text = "".join(p.read_text("utf-8") for p in folder.iterdir())
@@ -430,8 +445,8 @@ def test_a_failed_step_is_recorded_and_the_run_goes_on(
     assert go(["--yes"], runner, tmp_path) == 0
     out = capsys.readouterr().out
     assert "step change_capture: error" in out
-    assert "step release: ok" in out
-    assert "steps ok: 14, steps with an error: 1" in out
+    assert "step undrop: ok" in out
+    assert "steps ok: 16, steps with an error: 1" in out
     steps = {s["name"]: s for s in evidence_of(tmp_path)["steps"]}
     capture = steps["change_capture"]
     assert capture["status"] == "error"
@@ -844,11 +859,11 @@ def test_a_failed_database_step_skips_every_later_step(
     assert steps["warehouse"] == "ok"
     assert steps["database"] == "error"
     later = [n for n in steps if n not in ("database", "teardown")][3:]
-    assert len(later) == 11
+    assert len(later) == 13
     assert {steps[n] for n in later} == {"skipped"}
     assert steps["teardown"] == "ok"
     assert not any("SYSTEM$WAIT" in s or "COPY INTO" in s for s in runner.log)
-    assert "step release: skipped" in capsys.readouterr().out
+    assert "step undrop: skipped" in capsys.readouterr().out
 
 
 def test_run_step_records_roles_rows_and_the_failing_statement() -> None:
@@ -859,26 +874,40 @@ def test_run_step_records_roles_rows_and_the_failing_statement() -> None:
     assert result.error == "RuntimeError: bad\nthing"
     assert [s.sql for s in result.statements] == [
         "USE ROLE SOME_ROLE",
+        "USE SECONDARY ROLES NONE",
         "SELECT 1",
         "SELECT BIG",
         "BOOM",
     ]
-    big = result.statements[2]
+    big = result.statements[3]
     assert big.row_count == 60
     assert len(big.rows) == 50
-    assert result.statements[3].row_count == 0
+    assert result.statements[4].row_count == 0
     assert "SELECT 2" not in runner.log
 
 
 def test_run_step_ok_and_role_failure() -> None:
     ok = run_step(FakeRunner(), Step("a", "R", ("SELECT 1",)))
-    assert (ok.status, ok.error, len(ok.statements)) == ("ok", None, 2)
+    assert (ok.status, ok.error, len(ok.statements)) == ("ok", None, 3)
     bad = run_step(
         FakeRunner(fail={"USE ROLE": RuntimeError("no role")}),
         Step("a", "R", ("SELECT 1",)),
     )
     assert bad.status == "error"
     assert [s.sql for s in bad.statements] == ["USE ROLE R"]
+
+
+def test_run_step_turns_secondary_roles_off_right_after_the_role() -> None:
+    runner = FakeRunner()
+    run_step(runner, Step("a", "R", ("SELECT 1",)))
+    assert runner.log == ["USE ROLE R", "USE SECONDARY ROLES NONE", "SELECT 1"]
+
+
+def test_a_failed_secondary_roles_statement_stops_the_step() -> None:
+    runner = FakeRunner(fail={"SECONDARY": RuntimeError("no")})
+    result = run_step(runner, Step("a", "R", ("SELECT 1",)))
+    assert result.status == "error"
+    assert "SELECT 1" not in runner.log
 
 
 def test_execute_plan_conditional_steps(capsys: pytest.CaptureFixture[str]) -> None:

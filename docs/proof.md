@@ -71,7 +71,11 @@ Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones
 | change_capture | run role | `EXECUTE TASK`, the stream before and after, the row counts of `CORE`, a dynamic table refresh and its refresh mode |
 | snowpark | run role | The two handler files put on the stage, `sql/snowpark/register.sql`, a call of the procedure and the function |
 | security | run role | The roles, grants and policies, then one query under each functional role. Each role switch is followed by `USE SECONDARY ROLES NONE`, so only the primary role counts for the masking and row policies. The loader role has no grant on `MART`, so it reads `CORE.journal_lines`; the analyst and viewer roles read `MART.FCT_GL_LINE` |
-| release | run role | A table read as of 10 seconds ago, a clone, a clone as of 10 seconds ago, policy references on source and clone, `DROP` and `UNDROP` |
+| time_travel | run role | A small table, a read as of 10 seconds ago, a clone as of 10 seconds ago and its row count |
+| clone_policies | run role | A clone of the database, policy references on the source and on the clone, the row count of the clone |
+| undrop | run role | `DROP TABLE`, then `UNDROP TABLE`, then the row count |
+
+The script sends `USE ROLE` and then `USE SECONDARY ROLES NONE` at the start of every step, so a step never runs with secondary roles from an earlier role. The dry run prints both lines. They are not counted in the statement numbers of the README.
 
 The statements come from the files in `sql/`, with the development names replaced by the run names in one pass (`names.py`). The statements that are not in those files (the monitor, the run role, the counts) are in `plan.py`.
 

@@ -119,7 +119,7 @@ def test_fresh_ratios_work_folder_is_inside_the_scratch_folder(
     assert seen == [str(tmp_path / "tmp")]
 
 
-PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 15, 187, 0, 3)
+PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 17, 190, 0, 3)
 
 
 def test_phrases_are_exact_sentences() -> None:
@@ -128,7 +128,7 @@ def test_phrases_are_exact_sentences() -> None:
         "The demo loads 304 journal lines in 3 batches (78, 96, 130)",
         "After a forced reload RAW holds 382 rows and CORE keeps 304",
         "leaves 2025-03 out of balance by 123.45",
-        "The plan has 15 steps and 187 statements",
+        "The plan has 17 steps and 190 statements",
         "not counting the `USE ROLE` line of each step, the preflight checks, "
         "the usage query and the teardown",
         "A second COPY loads no file",
@@ -153,7 +153,7 @@ def test_each_wrong_demo_number_is_reported() -> None:
         ("304 journal", "305 journal"),
         ("382", "383"),
         ("123.45", "123.46"),
-        ("187", "188"),
+        ("190", "191"),
         ("loads no file", "loads 1 files"),
         ("as three roles", "as four roles"),
     ]:

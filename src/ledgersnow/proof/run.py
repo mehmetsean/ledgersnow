@@ -32,6 +32,7 @@ from ledgersnow.proof.evidence import (
 from ledgersnow.proof.names import ProofNames, make_names, new_token
 from ledgersnow.proof.plan import (
     ACCOUNT_ROLE,
+    NO_SECONDARY,
     Step,
     build_steps,
     exists_statements,
@@ -165,6 +166,8 @@ def run_step(runner: Runner, step: Step) -> StepResult:
     current = f"USE ROLE {step.role}"
     try:
         done.append(StatementResult(current, len(runner.run(current))))
+        current = NO_SECONDARY
+        done.append(StatementResult(current, len(runner.run(current))))
         for current in step.statements:
             rows = runner.run(current)
             done.append(StatementResult(current, len(rows), tuple(rows[:MAX_ROWS])))
@@ -287,6 +290,7 @@ def render_plan(names: ProofNames, steps: Sequence[Step]) -> list[str]:
         note = f", only if {step.when_failed} failed" if step.when_failed else ""
         lines.append(f"-- step {step.name} (role {step.role}{note})")
         lines.append(f"USE ROLE {step.role};")
+        lines.append(f"{NO_SECONDARY};")
         lines += [f"{sql};" for sql in step.statements]
     lines.append("-- usage (ACCOUNTADMIN)")
     lines.append(f"{usage_statement(names)};")
