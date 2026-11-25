@@ -384,6 +384,7 @@ def test_copy_and_pipe_sql_use_the_schema_columns() -> None:
     ]
     for path in files:
         text = path.read_text(encoding="utf-8")
+        assert "_batch_id" not in text, path.name
         lists = re.findall(r"COPY INTO RAW\.journal_lines \((.*?)\)\s*FROM", text, re.S)
         assert lists, path.name
         for found in lists:
@@ -392,3 +393,131 @@ def test_copy_and_pipe_sql_use_the_schema_columns() -> None:
             assert names[13:] == ["_file_name", "_file_row_number", "_loaded_at"]
     parquet = files[0].read_text(encoding="utf-8").split("PARQUET")[0]
     assert all(f"$1:{c}" in parquet for c in expected)
+
+
+def test_open_transaction_is_a_clean_error(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    stage.put(vendors_csv(tmp_path, "v1.csv", ["V1,A,x,1"]), now=T0)
+    conn.execute("BEGIN")
+    with pytest.raises(
+        CopyError,
+        match=re.escape(
+            "copy into vendors needs its own transaction: close the open one first"
+        ),
+    ):
+        copy_into(conn, "vendors", stage, ".*", now=T0)
+    conn.execute("ROLLBACK")
+    assert count(conn, "vendors") == 0
+
+
+def test_empty_string_in_parquet_stays_empty_and_csv_gives_null(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    path = tmp_path / "p.parquet"
+    select = (
+        "SELECT 'V1' AS vendor_id, 'A' AS vendor_name, '' AS category, 5 AS terms_days"
+    )
+    duckdb.connect().execute(f"COPY ({select}) TO '{path}' (FORMAT parquet)")
+    stage.put(path, now=T0)
+    stage.put(vendors_csv(tmp_path, "v2.csv", ["V2,B,,6"]), now=T0)
+    copy_into(conn, "vendors", stage, ".*", now=T0)
+    rows = conn.execute("SELECT vendor_id, category FROM RAW.vendors ORDER BY 1")
+    assert rows.fetchall() == [("V1", ""), ("V2", None)]
+
+
+def test_batch_id_is_set_or_null(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    stage.put(vendors_csv(tmp_path, "a.csv", ["V1,A,x,1"]), now=T0)
+    stage.put(vendors_csv(tmp_path, "b.csv", ["V2,B,y,2"]), now=T0)
+    copy_into(conn, "vendors", stage, "a.csv", now=T0, batch_id="b7")
+    copy_into(conn, "vendors", stage, "b.csv", now=T0)
+    rows = conn.execute("SELECT vendor_id, _batch_id FROM RAW.vendors ORDER BY 1")
+    assert rows.fetchall() == [("V1", "b7"), ("V2", None)]
+
+
+def test_file_row_numbers_follow_file_order(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    rows = [f"V{n:05d},N,x,{n % 100}" for n in range(5000)]
+    stage.put(vendors_csv(tmp_path, "big.csv", rows), now=T0)
+    copy_into(conn, "vendors", stage, ".*", now=T0)
+    found = conn.execute(
+        "SELECT vendor_id, _file_row_number FROM RAW.vendors ORDER BY 2"
+    ).fetchall()
+    assert found == [(f"V{n:05d}", n + 1) for n in range(5000)]
+
+
+def test_loaded_70_days_ago_but_restaged_recently_loads_again(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    src = vendors_csv(tmp_path, "v1.csv", ["V1,A,x,1"])
+    stage.put(src, now=T0)
+    copy_into(conn, "vendors", stage, ".*", now=T0)
+    stage.put(src, now=T0 + 69 * DAY)
+    result = copy_into(conn, "vendors", stage, ".*", now=T0 + 70 * DAY)
+    assert (result.files_loaded, result.files_skipped, result.files_uncertain) == (
+        1,
+        0,
+        0,
+    )
+    assert count(conn, "vendors") == 2
+
+
+def test_staged_over_64_days_ago_but_loaded_in_window_is_skipped(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    stage.put(vendors_csv(tmp_path, "v1.csv", ["V1,A,x,1"]), now=T0)
+    copy_into(conn, "vendors", stage, ".*", now=T0 + 60 * DAY)
+    result = copy_into(conn, "vendors", stage, ".*", now=T0 + 66 * DAY)
+    assert (result.files_loaded, result.files_skipped, result.files_uncertain) == (
+        0,
+        1,
+        0,
+    )
+    assert count(conn, "vendors") == 1
+
+
+def test_naive_time_is_read_as_utc(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    naive = datetime(2026, 11, 25, 12, 0)
+    stage.put(vendors_csv(tmp_path, "v1.csv", ["V1,A,x,1"]), now=naive)
+    copy_into(conn, "vendors", stage, ".*", now=naive)
+    aware = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+    assert stage.files()[0].staged_at == naive
+    assert load_history(conn, "vendors")[0].loaded_at == naive
+    assert copy_into(conn, "vendors", stage, ".*", now=aware).files_skipped == 1
+
+
+def test_forced_reload_adds_a_second_history_row_for_the_same_file(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    stage.put(vendors_csv(tmp_path, "v1.csv", ["V1,A,x,1"]), now=T0)
+    copy_into(conn, "vendors", stage, ".*", now=T0)
+    copy_into(conn, "vendors", stage, ".*", force=True, now=T0 + DAY)
+    records = load_history(conn, "vendors")
+    assert [(r.file_name, r.loaded_at) for r in records] == [
+        ("v1.csv", T0.replace(tzinfo=None)),
+        ("v1.csv", (T0 + DAY).replace(tzinfo=None)),
+    ]
+    assert records[0].checksum == records[1].checksum
+
+
+def test_failure_after_a_good_load_keeps_earlier_history(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    stage.put(vendors_csv(tmp_path, "a.csv", ["V1,A,x,1"]), now=T0)
+    copy_into(conn, "vendors", stage, "a.csv", now=T0, batch_id="first")
+    rows_before = conn.execute("SELECT * FROM RAW.vendors ORDER BY 1").fetchall()
+    history_before = load_history(conn, "vendors")
+    stage.put(vendors_csv(tmp_path, "b.csv", ["V2,B,y,2"]), now=T0 + DAY)
+    stage.put(vendors_csv(tmp_path, "c.csv", ["V3,C,y,bad"]), now=T0 + DAY)
+    with pytest.raises(CopyError, match="failed on c.csv"):
+        copy_into(conn, "vendors", stage, ".*", now=T0 + DAY)
+    assert (
+        conn.execute("SELECT * FROM RAW.vendors ORDER BY 1").fetchall() == rows_before
+    )
+    assert load_history(conn, "vendors") == history_before
+    assert history_before[0].file_name == "a.csv"

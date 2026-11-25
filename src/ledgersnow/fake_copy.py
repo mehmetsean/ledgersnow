@@ -49,6 +49,7 @@ def _show(text: str) -> str:
 
 
 def _utc(value: datetime) -> datetime:
+    # naive is UTC
     if value.tzinfo is None:
         return value
     return value.astimezone(UTC).replace(tzinfo=None)
@@ -198,7 +199,12 @@ def _run(
 ) -> int:
     total = 0
     current = ""
-    conn.execute("BEGIN")
+    try:
+        conn.execute("BEGIN")
+    except duckdb.TransactionException as err:
+        raise CopyError(
+            f"copy into {table} needs its own transaction: close the open one first"
+        ) from err
     try:
         for staged in plan:
             current = staged.name

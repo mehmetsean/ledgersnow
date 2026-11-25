@@ -129,3 +129,37 @@ def test_the_64_day_window(days: int) -> None:
         forced = copy_into(conn, "vendors", stage, ".*", load_uncertain=True, now=later)
         assert forced.rows_loaded == (2 if expired else 0)
         assert raw_count(conn) == (4 if expired else 2)
+
+
+def write_customers_parquet(path: Path, terms: list[int]) -> None:
+    duck = duckdb.connect()
+    duck.execute(
+        "CREATE TABLE c (customer_id VARCHAR, customer_name VARCHAR, terms_days BIGINT)"
+    )
+    for number, value in enumerate(terms):
+        duck.execute("INSERT INTO c VALUES (?, ?, ?)", [f"C{number}", "Name", value])
+    duck.execute(f"COPY c TO '{path}' (FORMAT parquet)")
+
+
+@LIMITS
+@given(vendor_terms=row_lists, customer_terms=row_lists)
+def test_parquet_and_two_tables_load_once_each(
+    vendor_terms: list[int], customer_terms: list[int]
+) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        stage = FakeStage(folder / "stage")
+        stage.put(make_source(folder, vendor_terms), now=T0, name="v.csv")
+        parquet = folder / "c.parquet"
+        write_customers_parquet(parquet, customer_terms)
+        stage.put(parquet, now=T0)
+        conn = fresh()
+        for later in [T0, T0 + DAY]:
+            copy_into(conn, "vendors", stage, r".*\.csv", now=later)
+            copy_into(conn, "customers", stage, r".*\.parquet", now=later)
+        assert raw_count(conn) == len(vendor_terms)
+        row = conn.execute("SELECT count(*) FROM RAW.customers").fetchone()
+        assert row is not None
+        assert int(row[0]) == len(customer_terms)
+        assert len(load_history(conn, "vendors")) == 1
+        assert len(load_history(conn, "customers")) == 1

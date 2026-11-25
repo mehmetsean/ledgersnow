@@ -1,6 +1,6 @@
 # ledgersnow spec (v0.1)
 
-Status: the scaffold, schema, migration runner, dialect rewrites, SQL text checks, migrations V001 to V004, the stage, file format and COPY INTO model with its reload rules, and the fake-limits list are built. Everything else below is planned, not built. Nothing has run on Snowflake.
+Status: the scaffold, schema, migration runner, dialect rewrites, SQL text checks, migrations V001 to V004, the stage, file format and COPY INTO model with its first layer of reload rules (the MERGE into `CORE` is not built), and the fake-limits list are built. Everything else below is planned, not built. Nothing has run on Snowflake.
 
 ## Problem
 
@@ -15,7 +15,7 @@ The project is planned not to repeat the dbt models of the sister project ledger
 - Data engineers and analytics engineers who want a compact, checkable Snowflake layout for finance data.
 - Trainers who need a runnable example with known synthetic data, known planted anomalies and an honest list of what was not run.
 
-## Scope (v0.1, built: items 1 and 2; the rest is planned)
+## Scope (v0.1, built: item 1 and item 2 except the CORE MERGE layer; the rest is planned)
 
 1. Numbered SQL migrations (`sql/migrations/V001__*.sql` and up) with a runner that records applied versions and checksums in a `meta` table, and refuses a changed file.
 2. Load: internal stage, named file formats (CSV and Parquet), COPY INTO for the synthbiz tables, reload safety, and a pipe definition for continuous loading.
@@ -43,7 +43,7 @@ synthbiz generate --seed 42 --months 12 --size small --anomaly-rate 0.02 --out d
 synthbiz generate --seed 42 --months 12 --size small --anomaly-rate 0.02 --format parquet --out data/parquet
 ```
 
-Parquet output needs the synthbiz `parquet` extra. Files are `<table>.csv` or `<table>.parquet` for the ten tables, plus `labels.csv` and `manifest.json`. Column names are planned to be read from `synthbiz.schema.columns()` at the pinned tag, and a test compares them with the CSV header row and with the Parquet column names. Names used here, as in synthbiz `schema.py`:
+Parquet output needs the synthbiz `parquet` extra. Files are `<table>.csv` or `<table>.parquet` for the ten tables, plus `labels.csv` and `manifest.json`. Column names are read from `synthbiz.schema.columns()` at the pinned tag, and tests compare them with the CSV header row and with the Parquet column names. Names used here, as in synthbiz `schema.py`:
 
 - `chart_of_accounts`: account_id, account_name, account_type, normal_balance, role
 - `journal_lines`: line_id, je_id, line_no, posting_date, period, account_id, debit_cents, credit_cents, memo, source_type, source_id, created_by, approved_by
@@ -172,7 +172,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 ## Planned order of work
 
 1. (Built.) Scaffold, schema from synthbiz, numbered migrations, the DuckDB harness (`dialect.py`, `sqlcheck.py`), and the written list of what the fake cannot run.
-2. Load: stage, file formats, COPY model, reload safety, the pipe definition, property tests.
+2. (Built, except the MERGE into `CORE`, which belongs to step 3.) Load: stage, file formats, COPY model, reload safety, the pipe definition, property tests.
 3. Change capture: stream model, task graph, MERGE into `CORE`, the dynamic table, the small star schema. A walking skeleton runs end to end at this step.
 4. Snowpark: one stored procedure and one function, with local testing mode tests.
 5. Security as code: roles, grants, one masking policy, one row access policy, tests.
@@ -196,7 +196,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 
 The script has `--dry-run` (prints every statement, connects to nothing), which tests use. Trial account facts: https://docs.snowflake.com/en/user-guide/admin-trial-account
 
-## Repo layout (planned; only schema, migrate, dialect and sqlcheck exist today)
+## Repo layout (planned; only schema, migrate, dialect, sqlcheck and fake_copy exist today)
 
 ```
 sql/migrations/        V001__*.sql and up
