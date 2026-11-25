@@ -75,6 +75,8 @@ def compare(
         phrase = f"{fresh[HEADLINE][2]:.1f} times as many input rows"
         if phrase not in readme:
             problems.append(f"README does not say: {phrase}")
+        elif phrase not in readme.split("\n## ")[0]:
+            problems.append(f"README first section does not say: {phrase}")
     problems += time_problems(readme, benchmark_md)
     printed = f"`{list(versions)}`"
     if printed not in readme:

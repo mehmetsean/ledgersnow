@@ -1,6 +1,16 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is a small Snowflake project for finance ledger data, with a DuckDB stand-in for local tests. No test and no workflow connects to a Snowflake account. Built: table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites from Snowflake DDL to DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas, landing and core tables, a stage with two file formats, a pipe, streams, a star schema, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts, a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams and a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python procedure and one function (run only in Snowpark local testing mode), security as code (roles, grants, a masking policy and a row access policy, with the policy bodies run on DuckDB as macros), cost and release statements as text (resource monitor, warehouse, clustering key, clone and swap), a local demo that writes an HTML report, and a proof script that the repo owner runs by hand against an account. The proof script has never been run against an account. Planned, not built: the operations queries and the external stage with its storage integration. The full plan is in [docs/spec.md](docs/spec.md).
+A small Snowflake project for finance ledger data, with a DuckDB stand-in for the tests.
+
+Status: nothing has run on Snowflake yet. No test and no workflow connects to a Snowflake account.
+
+What is built:
+
+- Load and change capture: stages, COPY INTO and streams as local models, a MERGE into `CORE` that keeps the newest row per `line_id`, a task graph and a dynamic table.
+- Security, cost and release SQL: roles, grants, a masking policy and a row access policy, a resource monitor, a warehouse, and clone and swap statements, with one Snowpark procedure and function.
+- A local demo report, a benchmark and a proof script that the repo owner runs by hand on an account (never run yet).
+
+One number you can check: for the medium set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). `make check` recomputes it.
 
 Why: Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and proving the SQL for them normally needs an account. This repo keeps three kinds of claims apart, so a reader can see what was run and what was not:
 
@@ -11,6 +21,10 @@ Why: Snowflake has its own objects (stages, COPY INTO with load metadata, stream
 [docs/fake-limits.md](docs/fake-limits.md) lists, for each feature, which label it gets and which statement kinds sqlglot cannot parse. All data is synthetic, made by synthbiz at a pinned commit ([DATA.md](DATA.md)).
 
 Not affiliated with Snowflake Inc.
+
+## What is built
+
+table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites from Snowflake DDL to DuckDB DDL, a migration runner on DuckDB, eleven migrations (schemas, landing and core tables, a stage with two file formats, a pipe, streams, a star schema, a dynamic table, a task graph, a result table, a JSON copy of the chart of accounts, a role to source type map), a model of stages and COPY INTO with load metadata, a model of streams and a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, a benchmark of a full rebuild against the incremental merge, one Snowpark Python procedure and one function (run only in Snowpark local testing mode), security as code (roles, grants, a masking policy and a row access policy, with the policy bodies run on DuckDB as macros), cost and release statements as text (resource monitor, warehouse, clustering key, clone and swap), a local demo that writes an HTML report, and a proof script that the repo owner runs by hand against an account. The proof script has never been run against an account. Not built, listed under v0.2 in [docs/spec.md](docs/spec.md): the operations queries and the external stage with its storage integration. The full plan is in [docs/spec.md](docs/spec.md).
 
 ## Check it yourself
 
