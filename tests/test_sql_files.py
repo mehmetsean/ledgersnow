@@ -59,6 +59,8 @@ def test_migration_versions_and_names() -> None:
         (6, "star_schema"),
         (7, "dynamic_table"),
         (8, "task_graph"),
+        (9, "reconcile_result"),
+        (10, "chart_of_accounts_json"),
     ]
 
 
@@ -133,7 +135,7 @@ def test_migrations_are_applied_once_and_recorded(
     migrations = load_migrations(SQL_DIR / "migrations")
     assert apply(conn, migrations) == []
     rows = conn.execute("SELECT version, name FROM META.migrations ORDER BY 1")
-    assert [v for v, _ in rows.fetchall()] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert [v for v, _ in rows.fetchall()] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 
 def test_stream_ddl_names_and_kinds() -> None:

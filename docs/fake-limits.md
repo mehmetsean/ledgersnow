@@ -2,7 +2,7 @@
 
 Nothing in this repo has run on Snowflake. Each row below says what kind of check is planned or built for a feature. The labels are: "ran locally" (code ran on this machine, on DuckDB for SQL that DuckDB can run), "checked as text" (a parser or a rule read the SQL and nothing executed it) and "written, linted, not run yet" (no local tool can run it).
 
-The column "Built" says whether the row exists in the code today. Built rows: the first row, the window functions row, MERGE, the clustering row (rewrite only), the stages, file formats and COPY INTO row, the pipe row, streams (as a model), tasks (text checks only) and dynamic tables (query body and a snapshot model). Every other row is planned, and the wording of its local status is a plan.
+The column "Built" says whether the row exists in the code today. Built rows: the first row, the window functions row, MERGE, the clustering row (rewrite only), the stages, file formats and COPY INTO row, the pipe row, streams (as a model), tasks (text checks only), dynamic tables (query body and a snapshot model), `VARIANT` with `PARSE_JSON` and `LATERAL FLATTEN`, and the Snowpark code. Every other row is planned, and the wording of its local status is a plan.
 
 | Feature | Built | Local status | How it is tested instead |
 | --- | --- | --- | --- |
@@ -14,12 +14,13 @@ The column "Built" says whether the row exists in the code today. Built rows: th
 | Streams (append-only on `RAW`, standard on `CORE`) | yes | Not run. A small Python model of the documented rules runs on DuckDB (`fake_stream.py`) | SQL text checked (`V005__streams.sql`); model tests are labeled as a model |
 | Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | yes | Not run. The MERGE in the child task body runs on DuckDB through `merge_core` | A structural check of the DDL (see below); "written, linted, not run yet" |
 | Dynamic tables | yes | The query body ran as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior are not run | DDL checked for required clauses and a lag of at least 60 seconds; a snapshot table kept in step by period is compared with the view |
+| `VARIANT`, `PARSE_JSON`, `LATERAL FLATTEN` | yes | Ran locally on DuckDB after the rewrites in `dialect.py`: the shipped insert and the shipped view run as `JSON`, `json()` and `UNNEST`. Not run on Snowflake | The flattened rows equal the rows of the synthbiz CSV; a property test on random accounts |
 | Masking and row access policies | no | Policy bodies are planned to run on DuckDB as macros with a settable session role. Attaching and enforcement are not run | Body logic tests; ALTER statements checked as text |
 | Roles and grants | no | Not run | A grant model built from the SQL files is planned to be checked for least privilege rules |
 | Resource monitor, warehouse settings | no | Not run | Text checks; "written, linted, not run yet" |
 | Zero-copy clone, Time Travel (`AT`, `BEFORE`), UNDROP | no | Not run (DuckDB has neither) | The release script is planned to build its statements through one tested function; text checks only |
 | Clustering keys | rewrite only | The key is removed in translation (`dialect.py`, tested with a hand-written statement) | Text check; no performance claim |
-| Snowpark stored procedure and UDF code | no | Planned to run through Snowpark local testing mode with the DataFrame API only | Registration SQL checked as text |
+| Snowpark stored procedure and UDF code | yes | Ran only in Snowpark local testing mode (the DataFrame API only), never registered or called on Snowflake | Hand-derived results, a test on synthbiz lines, a property test; the register SQL (`sql/snowpark/register.sql`) is checked as text and compared with the handler files |
 | Anything on a real warehouse (credits, latency, refresh timing) | no | Not run | A proof script that the owner runs by hand is planned |
 
 ## What the COPY model does
@@ -75,6 +76,9 @@ Not modeled: stream staleness, the stream offset on a clone, `SHOW_INITIAL_ROWS`
 - `TIMESTAMP_NTZ` and `TIMESTAMP_NTZ(n)` become `TIMESTAMP`.
 - A `PRIMARY KEY` clause is dropped, because Snowflake does not enforce it and DuckDB does. The fake follows Snowflake.
 - A `CLUSTER BY (...)` clause is dropped.
+- `VARIANT` becomes `JSON`. `PARSE_JSON(` becomes `json(`.
+- `LATERAL FLATTEN(INPUT => t.col) f` becomes `LATERAL (SELECT UNNEST(CAST(t.col AS JSON[])) AS value) f`. The input must be a table column that holds an array, and the alias is required. The `path` and `index` columns of FLATTEN are not provided.
+- `x:name` becomes `json_extract(x, '$.name')`, and `x:name::TYPE` becomes `CAST(json_extract_string(x, '$.name') AS TYPE)`. Only one unquoted name after the colon is handled. A nested path (`v:a.b`), an array index (`v:a[0]`) and a quoted name (`v:"A b"`) raise `DialectError`, and so does any `FLATTEN` that is not `LATERAL FLATTEN(INPUT => t.col) alias` (for example `FLATTEN(INPUT => PARSE_JSON(...))` or `FLATTEN(t.doc)`). Text inside strings and comments is not changed, and a plain `a::TYPE` cast is not a path.
 
 ## sqlglot on each statement kind
 
@@ -92,9 +96,21 @@ Checked with sqlglot 30.35.0, Snowflake dialect, by `tests/test_sqlcheck.py` (`t
 | CREATE ROLE | Command | Regex rule: `CREATE ROLE name` |
 | ALTER TASK | Command | Regex rule: `RESUME`, `SUSPEND`, `REFRESH` or a `SET`, `UNSET`, `MODIFY` form |
 | ALTER TABLE ... POLICY | Command | Regex rule: the masking set and unset, row access add and drop forms |
+| CREATE PROCEDURE, CREATE FUNCTION | Parsed | Regex rule: Python language, `RUNTIME_VERSION`, `RETURNS`, one `.py` file in `IMPORTS`, a `HANDLER` of the form `module.function`, and for a procedure `PACKAGES` with `snowflake-snowpark-python`. The rule is narrower than Snowflake on purpose: this repo registers Python routines from stage files only |
 | CREATE WAREHOUSE, STAGE, FILE FORMAT, TABLE, SCHEMA, GRANT, COPY (including the transforming form with `METADATA$FILENAME` used in `sql/load/copy_journal_lines.sql`) | Parsed | Parse only |
 
 A statement that sqlglot returns as a generic command and that no rule covers is reported as a finding, so no statement passes unchecked. The regex rules read normalized text (comments removed, upper case, single spaces). They check the clauses named above and nothing else: a statement can pass the rule and still fail on Snowflake.
+
+## What the Snowpark and JSON parts do
+
+The handlers are in `src/ledgersnow/snow/`. They ran only in Snowpark local testing mode (`snowflake-snowpark-python` 1.58.0 with the `localtest` extra, pinned in the dev extra). Nothing was registered on or called from Snowflake.
+
+- `reconcile(session, period)` checks the period (`YYYY-MM`), reads `CORE.journal_lines` for it with the DataFrame API, and merges one row into `META.reconcile_result`. A second call for the same period updates the row. A period with no lines gives a row of zeros. A bad period raises `ReconcileError` and writes nothing. The procedure needs the table `META.reconcile_result` to exist (`V009__reconcile_result.sql`).
+- Observed with the pinned version in local testing mode, and covered by tests: `Table.merge`, `agg`, `filter` and `save_as_table` work; sums come back as floats, so the handler converts them to integers (very large sums are not exact in that mode); a function whose annotation is `str | None` is rejected by `session.udf.register`, so the test registers a lambda that calls `aging_bucket`.
+- `aging_bucket(days)` returns `NOT_DUE` below 0, `0_30`, `31_60`, `61_90` and `91_PLUS`, and None for None. The test registers a lambda that calls `aging_bucket` in local testing mode and calls that on a DataFrame, including a null. `aging_bucket` itself was not registered.
+- `sql/snowpark/register.sql` imports the two handler files from `RAW.ledger_stage`. Nothing in the repo uploads them yet: the `PUT` is planned for the release script and the proof script.
+- How Snowflake maps a `NUMBER` argument to a Python value in a function is not verified here. The register SQL uses `RUNTIME_VERSION = '3.12'`, which was not checked against the versions Snowflake offers.
+- `semi.py` writes one JSON array from the synthbiz `chart_of_accounts.csv` (an empty CSV field becomes null), checks the text before any insert (valid JSON, no duplicate keys, no `NaN`, an array of objects with exactly the table columns and text or null values, at most 5,000,000 bytes), and inserts it with `sql/load/insert_accounts_json.sql`. The flattened view `MART.chart_of_accounts_json_flat` gives one row per account.
 
 ## Cannot run locally
 
@@ -104,5 +120,6 @@ A statement that sqlglot returns as a generic command and that no rule covers is
 - Role hierarchy, `IS_ROLE_IN_SESSION`, policy attachment.
 - Clone, Time Travel, UNDROP, clustering behavior.
 - Credits, latency, warehouse start time.
+- Registering or calling the Snowpark procedure and function, and loading, storing or flattening a real `VARIANT` column.
 
 A LocalStack Snowflake emulator is not used. The reason and the sources are in [spec.md](spec.md).
