@@ -595,9 +595,7 @@ def test_stray_text_after_a_semicolon_is_a_finding() -> None:
         ("/* c */ stray words here", "STRAY"),
     ],
 )
-def test_a_statement_must_start_with_a_known_keyword(
-    statement: str, kind: str
-) -> None:
+def test_a_statement_must_start_with_a_known_keyword(statement: str, kind: str) -> None:
     assert check_statement(statement) == [(kind, START_MSG)]
 
 

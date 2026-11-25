@@ -254,7 +254,9 @@ def read_usage(
         out["upper_bound_credits"] = round(upper, 4)
         out["upper_bound_note"] = (
             f"{SIZE} running for the whole wall time of the run, from credits.toml. "
-            "This is a bound computed here, not billing data."
+            "This is a bound computed here, not billing data. Serverless task "
+            "credits (tasks with no warehouse) are outside the monitor and "
+            "outside this bound."
         )
     except CreditsError as err:
         out["upper_bound_credits"] = None

@@ -95,8 +95,8 @@ Evidence goes to `evidence/<UTC timestamp>/`. The folder is in `.gitignore`. The
 
 | File | Content |
 | --- | --- |
-| `results.json` | Per step: name, role, status, elapsed seconds, error text, and per statement the text, the row count and at most 50 rows. The top level holds the expected journal line count of each period, derived from the generated files |
-| `warehouse_usage.json` | An upper bound in credits computed from the wall time of the run and `credits.toml` (this is a bound computed here, not billing data), and the credits read from `SNOWFLAKE.ACCOUNT_USAGE` if the role can read the view |
+| `results.json` | Per step: name, role, status, elapsed seconds, error text, and per statement the text, the row count and at most 50 rows. The top level holds the expected journal line count of each period, derived from the generated files, `interrupted` (true when a stop signal ended the run early) and `left_behind` (the objects the teardown could not remove, empty when it was clean) |
+| `warehouse_usage.json` | An upper bound in credits computed from the wall time of the run and `credits.toml` (this is a bound computed here, not billing data; serverless task credits, from tasks that name no warehouse, are outside the resource monitor and outside this bound), and the credits read from `SNOWFLAKE.ACCOUNT_USAGE` if the role can read the view |
 | `screenshots.md` | Seven screens to capture by hand in the Snowflake web interface |
 
 The account, user, region, password, key path, home folder and the two local data folders are replaced by placeholders (`<ACCOUNT>`, `<USER>`, `<REGION>`, `<SECRET>`, `<KEY_PATH>`, `<HOME>`, `<DATA_DIR>`, `<PACKAGE_DIR>`) before anything is written. If a value survives the replacement the script refuses to write. A value shorter than 2 characters, or one with no letter or digit (a home folder of `/`, for example), is not scrubbed. The labels are put in with one pass, so a user named `account` does not change a placeholder. The scrub is a text match: a value that is changed by the server (for example a lower case user name shown in upper case) is matched without regard to case, but any other change is not matched. Read the files before you share them.
@@ -119,7 +119,8 @@ The account privileges granted to the run role are `CREATE DATABASE`, `CREATE RO
 ## Limits
 
 - Nothing here ran on Snowflake yet. The script, the plan and the expectations above are checked against a fake connection and against the text rules in `sqlcheck.py`.
-- The script does not create the storage integration, the external stage or the `AUTO_INGEST` pipe, and does not run the ops SQL or the JSON copy. A storage integration needs a cloud account, and the ops queries read history views that a new account may not hold.
+- The script does not create the storage integration, the external stage or the `AUTO_INGEST` pipe, and does not run the ops SQL or the JSON copy. The storage integration, the external stage, the `AUTO_INGEST` pipe and the ops SQL are planned for v0.2 in [spec.md](spec.md).
+- Serverless task credits are not counted. The tasks in `V008__task_graph.sql` name no warehouse, so they use serverless compute, which the resource monitor does not cap and the upper bound does not include. The run is short, but this spend is not limited by the script.
 - The monitor in `sql/ops/resource_monitor.sql` (10 credits, 75, 90 and 100 percent) is not the one the proof creates. The proof monitor is smaller and is built in `plan.py`. The shipped file is not applied by this script.
 - Some of these features may need an edition that the account does not have. The script records the error and goes on.
 - The Time Travel read uses a table made for the purpose. The tables with data are not read as of an earlier time.

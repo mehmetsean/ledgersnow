@@ -930,6 +930,9 @@ def test_read_usage_hand_derived() -> None:
     out = read_usage(FakeRunner(), NAMES, results, NO_SCRUB)
     assert out["run_seconds"] == 150.0
     assert out["upper_bound_credits"] == 0.0417
+    note = str(out["upper_bound_note"])
+    assert "Serverless task credits" in note
+    assert "outside the monitor and outside this bound" in note
     short = read_usage(
         FakeRunner(),
         NAMES,
