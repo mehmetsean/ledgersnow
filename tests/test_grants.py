@@ -9,8 +9,10 @@ from ledgersnow.grants import (
     Grant,
     GrantError,
     check_least_privilege,
+    is_write,
     parse_grants,
     schema_of,
+    touches_schema,
 )
 from ledgersnow.sqlcheck import check_text
 
@@ -41,8 +43,8 @@ def test_parse_hand_written_forms() -> None:
     )
     assert parse_grants(text) == [
         Grant("ROLE", "ROLE", "A", "B"),
-        Grant("SELECT", "TABLE", "DB.S.T", "R"),
-        Grant("INSERT", "TABLE", "DB.S.T", "R"),
+        Grant("SELECT", "TABLE", "DB.S.T", "R", True),
+        Grant("INSERT", "TABLE", "DB.S.T", "R", True),
         Grant("ALL PRIVILEGES", "SCHEMA", "DB.S", "R"),
         Grant("SELECT", "FUTURE VIEWS IN SCHEMA", "DB.S", "R"),
         Grant("OWNERSHIP", "TABLE", "DB.S.T", "R"),
@@ -108,7 +110,7 @@ BAD = [
     ),
     (
         "GRANT USAGE ON WAREHOUSE OTHER_WH TO ROLE LEDGER_WH_USE",
-        "role LEDGER_ANALYST has USAGE on 2 warehouses, needs 1",
+        "role LEDGER_ANALYST has USAGE on LEDGER_WH, OTHER_WH, needs exactly LEDGER_WH",
     ),
     (
         "GRANT SELECT ON ALL TABLES IN SCHEMA db.MART TO ROLE LEDGER_RAW_WRITE",
@@ -121,6 +123,42 @@ BAD = [
     (
         "GRANT WRITE ON STAGE db.raw.s TO ROLE LEDGER_MART_READ",
         "reader role LEDGER_ANALYST has WRITE on DB.RAW.S",
+    ),
+    (
+        "GRANT SELECT ON ALL TABLES IN DATABASE db TO ROLE LEDGER_RAW_WRITE",
+        "loader role LEDGER_LOADER has SELECT on MART",
+    ),
+    (
+        "GRANT SELECT ON FUTURE VIEWS IN DATABASE db TO ROLE LEDGER_CORE_WRITE",
+        "loader role LEDGER_LOADER has SELECT on MART",
+    ),
+    (
+        "GRANT MODIFY ON DATABASE db TO ROLE LEDGER_RAW_WRITE",
+        "loader role LEDGER_LOADER has MODIFY on MART",
+    ),
+    (
+        "GRANT SELECT ON TABLE t TO ROLE LEDGER_RAW_WRITE",
+        "loader role LEDGER_LOADER has SELECT on MART",
+    ),
+    (
+        "GRANT CREATE TABLE ON SCHEMA db.core TO ROLE LEDGER_CORE_READ",
+        "reader role LEDGER_ANALYST has CREATE TABLE on DB.CORE",
+    ),
+    (
+        "GRANT CREATE VIEW ON DATABASE db TO ROLE LEDGER_MART_READ",
+        "reader role LEDGER_VIEWER has CREATE VIEW on DB",
+    ),
+    (
+        "GRANT MODIFY ON WAREHOUSE LEDGER_WH TO ROLE LEDGER_MART_READ",
+        "reader role LEDGER_ANALYST has MODIFY on LEDGER_WH",
+    ),
+    (
+        "GRANT OPERATE ON WAREHOUSE LEDGER_WH TO ROLE LEDGER_MART_READ",
+        "reader role LEDGER_VIEWER has OPERATE on LEDGER_WH",
+    ),
+    (
+        "GRANT SELECT ON TABLE db.core.t TO ROLE LEDGER_CORE_READ WITH GRANT OPTION",
+        "role LEDGER_CORE_READ holds SELECT on TABLE DB.CORE.T WITH GRANT OPTION",
     ),
     (
         "GRANT ROLE LEDGER_LOADER TO ROLE LEDGER_RAW_WRITE",
@@ -147,8 +185,75 @@ def test_second_reader_finding_follows_the_role_graph() -> None:
 def test_role_with_no_warehouse_is_found() -> None:
     text = "GRANT SELECT ON TABLE db.core.t TO ROLE R1;"
     assert check_least_privilege(parse_grants(text)) == [
-        "role R1 has USAGE on 0 warehouses, needs 1"
+        "role R1 has USAGE on none, needs exactly LEDGER_WH"
     ]
+
+
+@pytest.mark.parametrize(
+    "privilege",
+    ["MANAGE GRANTS", "APPLY MASKING POLICY", "APPLY ROW ACCESS POLICY", "CREATE ROLE"],
+)
+def test_account_level_write_words_flag_a_reader(privilege: str) -> None:
+    base = shipped()
+    extra = Grant(privilege, "ACCOUNT", "ACCT", "LEDGER_MART_READ")
+    found = check_least_privilege([*base, extra])
+    assert f"reader role LEDGER_VIEWER has {privilege} on ACCT" in found
+    assert f"reader role LEDGER_ANALYST has {privilege} on ACCT" in found
+
+
+@pytest.mark.parametrize(
+    "privilege, expected",
+    [
+        ("INSERT", True),
+        ("MODIFY", True),
+        ("MANAGE GRANTS", True),
+        ("CREATE SCHEMA", True),
+        ("APPLY TAG", True),
+        ("SELECT", False),
+        ("USAGE", False),
+        ("READ", False),
+        ("MONITOR", False),
+    ],
+)
+def test_is_write(privilege: str, expected: bool) -> None:
+    assert is_write(privilege) is expected
+
+
+@pytest.mark.parametrize(
+    "grant, expected",
+    [
+        (Grant("SELECT", "ALL TABLES IN DATABASE", "DB", "R"), True),
+        (Grant("SELECT", "FUTURE TABLES IN DATABASE", "DB", "R"), True),
+        (Grant("MODIFY", "DATABASE", "DB", "R"), True),
+        (Grant("USAGE", "DATABASE", "DB", "R"), False),
+        (Grant("SELECT", "TABLE", "T", "R"), True),
+        (Grant("SELECT", "TABLE", "DB.CORE.T", "R"), False),
+        (Grant("SELECT", "TABLE", "DB.MART.T", "R"), True),
+        (Grant("USAGE", "WAREHOUSE", "W", "R"), False),
+        (Grant("ROLE", "ROLE", "A", "R"), False),
+    ],
+)
+def test_touches_schema(grant: Grant, expected: bool) -> None:
+    assert touches_schema(grant, "MART") is expected
+
+
+def test_with_grant_option_is_parsed_and_owner_is_exempt() -> None:
+    text = "GRANT SELECT ON TABLE db.s.t TO ROLE r WITH GRANT OPTION"
+    assert parse_grants(text) == [Grant("SELECT", "TABLE", "DB.S.T", "R", True)]
+    assert parse_grants(text.replace("ROLE r", "ROLE SYSADMIN"))[0].with_grant_option
+    owner = text.replace("ROLE r", "ROLE SYSADMIN")
+    found = check_least_privilege(parse_grants(owner))
+    assert all("WITH GRANT OPTION" not in f for f in found)
+    assert (
+        parse_grants("GRANT SELECT ON TABLE db.s.t TO ROLE r")[0].with_grant_option
+        is False
+    )
+
+
+def test_custom_warehouse_name() -> None:
+    text = SHIPPED.replace("LEDGER_WH", "OTHER_WH")
+    assert check_least_privilege(parse_grants(text), warehouse="OTHER_WH") == []
+    assert len(check_least_privilege(parse_grants(text))) == 3
 
 
 def test_role_with_only_an_empty_child_is_not_asked_for_a_warehouse() -> None:

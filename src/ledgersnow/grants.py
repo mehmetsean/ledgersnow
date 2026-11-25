@@ -8,9 +8,22 @@ MAX_BYTES = 1_000_000
 OWNER = "SYSADMIN"
 READERS = ("LEDGER_ANALYST", "LEDGER_VIEWER")
 LOADERS = ("LEDGER_LOADER",)
+WARE = "LEDGER_WH"
 WRITES = frozenset(
-    {"INSERT", "UPDATE", "DELETE", "TRUNCATE", "WRITE", "OWNERSHIP", "ALL PRIVILEGES"}
+    {
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "TRUNCATE",
+        "WRITE",
+        "OWNERSHIP",
+        "ALL PRIVILEGES",
+        "MODIFY",
+        "MANAGE GRANTS",
+        "OPERATE",
+    }
 )
+WRITE_STARTS = ("CREATE ", "APPLY ")
 KINDS = "DYNAMIC TABLE|FILE FORMAT|TABLE|VIEW|SCHEMA|DATABASE|WAREHOUSE|STAGE|STREAM|TASK|PIPE"
 PLURALS = "DYNAMIC TABLES|FILE FORMATS|TABLES|VIEWS|SCHEMAS|STAGES|STREAMS|TASKS|PIPES"
 ROLE_RE = re.compile(rf"GRANT ROLE ({NAME}) TO ROLE ({NAME})")
@@ -32,6 +45,11 @@ class Grant:
     object_kind: str
     object_name: str
     role: str
+    with_grant_option: bool = False
+
+
+def is_write(privilege: str) -> bool:
+    return privilege in WRITES or privilege.startswith(WRITE_STARTS)
 
 
 def _show(text: str) -> str:
@@ -60,6 +78,7 @@ def _one(statement: str) -> list[Grant]:
     found = OBJECT_RE.fullmatch(norm)
     if found is None:
         raise GrantError(f"grant form is not supported: {shown}")
+    option = " WITH GRANT OPTION" in norm
     privileges = [_privilege(p) for p in found.group(1).split(",")]
     if any(p == "" for p in privileges):
         raise GrantError(f"empty privilege in: {shown}")
@@ -73,7 +92,7 @@ def _one(statement: str) -> list[Grant]:
         kind, name = one.group(1), one.group(2)
     else:
         raise GrantError(f"grant object is not supported: {shown}")
-    return [Grant(p, kind, name, found.group(3)) for p in privileges]
+    return [Grant(p, kind, name, found.group(3), option) for p in privileges]
 
 
 def parse_grants(text: str) -> list[Grant]:
@@ -95,6 +114,18 @@ def schema_of(grant: Grant) -> str | None:
     if len(parts) >= 2:
         return parts[-2]
     return None
+
+
+def touches_schema(grant: Grant, schema: str) -> bool:
+    kind = grant.object_kind
+    if kind in ("WAREHOUSE", "ROLE"):
+        return False
+    if kind == "DATABASE":
+        return grant.privilege != "USAGE"
+    if kind.endswith("IN DATABASE"):
+        return True
+    found = schema_of(grant)
+    return found is None or found == schema
 
 
 def _children(grants: Sequence[Grant]) -> dict[str, set[str]]:
@@ -135,6 +166,7 @@ def check_least_privilege(
     owner: str = OWNER,
     readers: Collection[str] = READERS,
     loaders: Collection[str] = LOADERS,
+    warehouse: str = WARE,
 ) -> list[str]:
     out: list[str] = []
     for g in grants:
@@ -145,26 +177,33 @@ def check_least_privilege(
             out.append(f"direct grant to PUBLIC: {g.privilege} on {where}")
         if g.privilege == "ALL PRIVILEGES":
             out.append(f"role {g.role} holds ALL PRIVILEGES on {where}")
+        if g.with_grant_option and g.role != owner:
+            out.append(
+                f"role {g.role} holds {g.privilege} on {where} WITH GRANT OPTION"
+            )
         if g.privilege == "ROLE" and g.object_name == "ACCOUNTADMIN":
             out.append(f"ACCOUNTADMIN is granted to role {g.role}")
     children = _children(grants)
     cycle = _cycle_roles(children)
     if cycle:
         out.append(f"role cycle through {', '.join(cycle)}")
-    out.extend(_warehouse_findings(grants, children, owner))
+    out.extend(_warehouse_findings(grants, children, owner, warehouse))
     for role in sorted(set(loaders)):
         for g in _effective(grants, children, role):
-            if schema_of(g) == "MART":
+            if touches_schema(g, "MART"):
                 out.append(f"loader role {role} has {g.privilege} on MART")
     for role in sorted(set(readers)):
         for g in _effective(grants, children, role):
-            if g.privilege in WRITES:
+            if is_write(g.privilege):
                 out.append(f"reader role {role} has {g.privilege} on {g.object_name}")
     return sorted(set(out))
 
 
 def _warehouse_findings(
-    grants: Sequence[Grant], children: dict[str, set[str]], owner: str
+    grants: Sequence[Grant],
+    children: dict[str, set[str]],
+    owner: str,
+    warehouse: str,
 ) -> list[str]:
     inner = {c for parent, kids in children.items() if parent != owner for c in kids}
     roles = {g.role for g in grants} | {
@@ -180,6 +219,7 @@ def _warehouse_findings(
             for g in have
             if g.object_kind == "WAREHOUSE" and g.privilege == "USAGE"
         }
-        if len(houses) != 1:
-            out.append(f"role {role} has USAGE on {len(houses)} warehouses, needs 1")
+        if houses != {warehouse}:
+            seen = ", ".join(sorted(houses)) or "none"
+            out.append(f"role {role} has USAGE on {seen}, needs exactly {warehouse}")
     return out

@@ -387,6 +387,20 @@ def test_install_refuses_a_big_file(
         install_macros(conn, path)
 
 
+def test_install_reads_at_most_one_byte_over_the_limit(
+    conn: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    path = write(tmp_path, "-- " + "x" * 999_996 + "\n")
+    assert path.stat().st_size == 1_000_000
+    with pytest.raises(PolicyError, match=re.escape("policy file has no policy")):
+        install_macros(conn, path)
+    path.write_text("-- " + "x" * 999_997 + "\n", encoding="utf-8")
+    with pytest.raises(
+        PolicyError, match=re.escape("policy file is larger than 1000000 bytes")
+    ):
+        install_macros(conn, path)
+
+
 def test_install_refuses_bad_utf8(
     conn: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:

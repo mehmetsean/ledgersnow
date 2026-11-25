@@ -37,5 +37,8 @@ R roles, G grants. Parsing is one pass over the statements, O(G). Inheritance by
 - A passing test shows that the policy logic and the grant rules are consistent with our reading of the documentation. It does not show that Snowflake accepts the statements or enforces the policies. The proof script is planned to be the only check against an account.
 - The macro does not follow the role hierarchy, so a test cannot show what a role that inherits `LEDGER_ANALYST` (such as `SYSADMIN`) sees.
 - The least privilege rules name the roles `LEDGER_LOADER`, `LEDGER_ANALYST` and `LEDGER_VIEWER` as defaults. Other role names need the keyword arguments.
-- The row access policy maps the loader to every source type. A narrower map would hide rows from the MERGE.
+- The row access policy maps the loader to every source type. A narrower map would hide rows from the MERGE. The loader sees the mask in `created_by` when it reads, and the MERGE does not need the clear value.
+- `SYSADMIN` is not in `role_source_map`, so it sees no rows unless it has a mapped role in the session. `LEDGER_VIEWER` is not mapped to `MANUAL` or `OPENING` on purpose.
+- `install_macros` runs the body text of the policy file as DuckDB SQL. The file must be trusted. It is not a sandbox.
+- A grant on a whole database counts as a grant on every schema, and a write privilege includes `MODIFY`, `OPERATE`, `MANAGE GRANTS` and any `CREATE` or `APPLY` privilege. `WITH GRANT OPTION` is a finding for every role except the owner.
 - Names in the grant files must be unquoted. Quoted names are refused.

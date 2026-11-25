@@ -58,9 +58,11 @@ def install_macros(conn: Connection, policy_sql: Path) -> list[str]:
         info = policy_sql.lstat()
         if not stat.S_ISREG(info.st_mode):
             raise PolicyError("policy file is not a regular file")
-        if info.st_size > MAX_BYTES:
+        with policy_sql.open("rb") as handle:
+            data = handle.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
             raise PolicyError(f"policy file is larger than {MAX_BYTES} bytes")
-        text = policy_sql.read_bytes().decode("utf-8")
+        text = data.decode("utf-8")
     except OSError as err:
         raise PolicyError(f"cannot read policy file: {err.strerror}") from err
     except UnicodeDecodeError as err:
