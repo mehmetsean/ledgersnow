@@ -254,7 +254,9 @@ def read_usage(
         out["upper_bound_credits"] = round(upper, 4)
         out["upper_bound_note"] = (
             f"{SIZE} running for the whole wall time of the run, from credits.toml. "
-            "This is a bound computed here, not billing data."
+            "This is a bound computed here, not billing data. Serverless task "
+            "credits (tasks with no warehouse) are outside the monitor and "
+            "outside this bound."
         )
     except CreditsError as err:
         out["upper_bound_credits"] = None
@@ -389,9 +391,13 @@ def save(
     usage: Mapping[str, object],
     expected: Mapping[str, int],
     scrub: Scrubber,
+    left: Sequence[str],
+    interrupted: bool,
 ) -> Path:
     files = {
-        "results.json": results_text(results, names.token, started, expected, scrub),
+        "results.json": results_text(
+            results, names.token, started, expected, scrub, left, interrupted
+        ),
         "warehouse_usage.json": render_json(usage, scrub),
         "screenshots.md": screenshots_text(),
     }
@@ -490,11 +496,15 @@ def run_all(
     results: list[StepResult] = []
     usage: dict[str, object] = {"notice": NOTICE, "note": "the run did not finish"}
     left: list[str] = []
+    interrupted = False
     closing = StepResult("teardown", ACCOUNT_ROLE, "error")
     try:
         try:
             execute_plan(runner, steps, results)
             usage = read_usage(runner, names, results, scrub)
+        except KeyboardInterrupt:
+            interrupted = True
+            usage = {"notice": NOTICE, "note": "the run was interrupted"}
         finally:
             hold_signals()
             closing, left = teardown(runner, names, scrub)
@@ -504,7 +514,9 @@ def run_all(
                     reconnect, names, scrub, results, closing, left
                 )
     finally:
-        saved = save(base, started, names, results, usage, expected, scrub)
+        saved = save(
+            base, started, names, results, usage, expected, scrub, left, interrupted
+        )
         print(f"evidence written to {clean(saved, scrub, 200)}")
     counts = {s: sum(1 for r in results if r.status == s) for s in ("ok", "error")}
     print(f"steps ok: {counts['ok']}, steps with an error: {counts['error']}")
@@ -515,7 +527,12 @@ def run_all(
         for _, sql in teardown_statements(names):
             print(f"  {sql};")
     print(f"teardown: {closing.status}")
-    return 0 if closing.status == "ok" else 2
+    if closing.status != "ok":
+        return 2
+    if interrupted:
+        print("the run was interrupted")
+        return 130
+    return 0
 
 
 def main(
@@ -528,7 +545,7 @@ def main(
     try:
         args = parse(argv)
     except SystemExit as err:
-        return 2 if err.code else 0
+        return 1 if err.code else 0
     try:
         check_flags(args)
         if args.dry_run:

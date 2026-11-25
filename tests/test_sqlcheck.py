@@ -7,6 +7,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from ledgersnow.sqlcheck import (
+    KNOWN_START,
     MAX_FILE_BYTES,
     check_file,
     check_statement,
@@ -571,6 +572,43 @@ def test_unknown_command_is_not_passed_silently() -> None:
     assert findings == [
         ("CREATE", "generic command in sqlglot and no rule covers this kind")
     ]
+
+
+START_MSG = "statement does not start with a known keyword"
+
+
+def test_stray_text_after_a_semicolon_is_a_finding() -> None:
+    findings = check_text("COPY INTO t FROM @s/path;x;", "f.sql")
+    assert [(f.statement_no, f.kind, f.message) for f in findings] == [
+        (2, "X", START_MSG)
+    ]
+
+
+@pytest.mark.parametrize(
+    "statement, kind",
+    [
+        ("x", "X"),
+        ("(SELECT 1)", "(SELECT"),
+        ("INTO t FROM @s", "INTO"),
+        ("FROM t", "FROM"),
+        ("1", "1"),
+        ("/* c */ stray words here", "STRAY"),
+    ],
+)
+def test_a_statement_must_start_with_a_known_keyword(statement: str, kind: str) -> None:
+    assert check_statement(statement) == [(kind, START_MSG)]
+
+
+@pytest.mark.parametrize("word", sorted(KNOWN_START))
+def test_every_known_keyword_passes_the_start_rule(word: str) -> None:
+    findings = check_statement(f"{word.lower()} x")
+    assert (word, START_MSG) not in findings
+    assert all(m != START_MSG for _, m in findings)
+
+
+def test_the_start_rule_runs_before_every_other_rule() -> None:
+    findings = check_statement("stray CREATE WAREHOUSE w AUTO_SUSPEND = 0")
+    assert findings == [("STRAY", START_MSG)]
 
 
 def test_parse_error_is_a_finding() -> None:

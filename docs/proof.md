@@ -70,7 +70,7 @@ Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones
 | load_parquet_batch | run role | The third month as a Parquet file |
 | change_capture | run role | `EXECUTE TASK`, the stream before and after, the row counts of `CORE`, a dynamic table refresh and its refresh mode |
 | snowpark | run role | The two handler files put on the stage, `sql/snowpark/register.sql`, a call of the procedure and the function |
-| security | run role | The roles, grants and policies, then one query under each functional role |
+| security | run role | The roles, grants and policies, then one query under each functional role. Each role switch is followed by `USE SECONDARY ROLES NONE`, so only the primary role counts for the masking and row policies. The loader role has no grant on `MART`, so it reads `CORE.journal_lines`; the analyst and viewer roles read `MART.FCT_GL_LINE` |
 | release | run role | A table read as of 10 seconds ago, a clone, a clone as of 10 seconds ago, policy references on source and clone, `DROP` and `UNDROP` |
 
 The statements come from the files in `sql/`, with the development names replaced by the run names in one pass (`names.py`). The statements that are not in those files (the monitor, the run role, the counts) are in `plan.py`.
@@ -87,7 +87,7 @@ If the teardown has an error, for example because the connection died, the scrip
 
 What the teardown does not cover: SIGKILL, a crash of the Python process, a power or network loss that also stops the script, and a stop before the connection exists (nothing is created by then). For those, run the drop statements by hand with the names printed at the start of the run, or from `--dry-run` with the same token.
 
-Exit codes: 0 when teardown found nothing left, 1 for a usage error, missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error.
+Exit codes: 0 when teardown found nothing left, 1 for a usage error (an unknown flag included), missing variables, a failed preflight, an evidence folder that cannot be used (checked before anything is created) or a failed evidence write (teardown has already run in that case), 2 when objects were left or teardown had an error, 130 when the run was interrupted (Ctrl-C, SIGTERM or SIGHUP) and the teardown was clean. An interrupted run still runs the teardown, prints the `left behind` and `drop by hand` lines when they apply, and writes `interrupted` and `left_behind` to `results.json`.
 
 ## Evidence
 
@@ -95,8 +95,8 @@ Evidence goes to `evidence/<UTC timestamp>/`. The folder is in `.gitignore`. The
 
 | File | Content |
 | --- | --- |
-| `results.json` | Per step: name, role, status, elapsed seconds, error text, and per statement the text, the row count and at most 50 rows. The top level holds the expected journal line count of each period, derived from the generated files |
-| `warehouse_usage.json` | An upper bound in credits computed from the wall time of the run and `credits.toml` (this is a bound computed here, not billing data), and the credits read from `SNOWFLAKE.ACCOUNT_USAGE` if the role can read the view |
+| `results.json` | Per step: name, role, status, elapsed seconds, error text, and per statement the text, the row count and at most 50 rows. The top level holds the expected journal line count of each period, derived from the generated files, `interrupted` (true when a stop signal ended the run early) and `left_behind` (the objects the teardown could not remove, empty when it was clean) |
+| `warehouse_usage.json` | An upper bound in credits computed from the wall time of the run and `credits.toml` (this is a bound computed here, not billing data; serverless task credits, from tasks that name no warehouse, are outside the resource monitor and outside this bound), and the credits read from `SNOWFLAKE.ACCOUNT_USAGE` if the role can read the view |
 | `screenshots.md` | Seven screens to capture by hand in the Snowflake web interface |
 
 The account, user, region, password, key path, home folder and the two local data folders are replaced by placeholders (`<ACCOUNT>`, `<USER>`, `<REGION>`, `<SECRET>`, `<KEY_PATH>`, `<HOME>`, `<DATA_DIR>`, `<PACKAGE_DIR>`) before anything is written. If a value survives the replacement the script refuses to write. A value shorter than 2 characters, or one with no letter or digit (a home folder of `/`, for example), is not scrubbed. The labels are put in with one pass, so a user named `account` does not change a placeholder. The scrub is a text match: a value that is changed by the server (for example a lower case user name shown in upper case) is matched without regard to case, but any other change is not matched. Read the files before you share them.
@@ -109,7 +109,7 @@ These are expectations from the local model and from the SQL, not observed resul
 - After `EXECUTE TASK` and the wait, `core_rows` equals `core_distinct_lines`, and equals the sum of the expected counts of the months that were loaded. If the task did not run, that is a finding.
 - `has_data_before` can be false, because the root task also runs on its own schedule every minute.
 - The trial balance has equal `debit_cents` and `credit_cents`, because the synthetic data is clean.
-- Under the loader role the query sees all rows and every `created_by` is masked. Under the analyst role it sees all rows and none is masked. Under the viewer role it sees only the source types that role is mapped to, and every value is masked. The owner role is not in the map, so after the policies are attached it is expected to see no rows. See [fake-limits.md](fake-limits.md).
+- Under the loader role (queried on `CORE.journal_lines`, not on the mart) the query sees all rows and every `created_by` is masked. Under the analyst role it sees all rows and none is masked. Under the viewer role it sees only the source types that role is mapped to, and every value is masked. The owner role is not in the map, so after the policies are attached it is expected to see no rows. See [fake-limits.md](fake-limits.md).
 - `rows_10_seconds_ago` is 1 and `rows_now` is 2. After `UNDROP` the table has 2 rows again.
 
 ## Privileges
@@ -119,7 +119,8 @@ The account privileges granted to the run role are `CREATE DATABASE`, `CREATE RO
 ## Limits
 
 - Nothing here ran on Snowflake yet. The script, the plan and the expectations above are checked against a fake connection and against the text rules in `sqlcheck.py`.
-- The script does not create the storage integration, the external stage or the `AUTO_INGEST` pipe, and does not run the ops SQL or the JSON copy. A storage integration needs a cloud account, and the ops queries read history views that a new account may not hold.
+- The script does not create the storage integration, the external stage or the `AUTO_INGEST` pipe, and does not run the ops SQL or the JSON copy. The storage integration, the external stage, the `AUTO_INGEST` pipe and the ops SQL are planned for v0.2 in [spec.md](spec.md).
+- Serverless task credits are not counted. The tasks in `V008__task_graph.sql` name no warehouse, so they use serverless compute, which the resource monitor does not cap and the upper bound does not include. The run is short, but this spend is not limited by the script.
 - The monitor in `sql/ops/resource_monitor.sql` (10 credits, 75, 90 and 100 percent) is not the one the proof creates. The proof monitor is smaller and is built in `plan.py`. The shipped file is not applied by this script.
 - Some of these features may need an edition that the account does not have. The script records the error and goes on.
 - The Time Travel read uses a table made for the purpose. The tables with data are not read as of an earlier time.

@@ -354,7 +354,7 @@ def test_flag_errors(
 
 
 def test_unknown_flag_and_help(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["--nope"], env={}) == 2
+    assert main(["--nope"], env={}) == 1
     capsys.readouterr()
     assert main(["--help"], env={}) == 0
     assert "--dry-run" in capsys.readouterr().out
@@ -455,18 +455,74 @@ def test_dynamic_table_falls_back_to_auto(tmp_path: Path) -> None:
     ]
 
 
-def test_teardown_runs_when_the_run_is_interrupted(tmp_path: Path) -> None:
+def test_teardown_runs_when_the_run_is_interrupted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     runner = FakeRunner(fail={"EXECUTE TASK CORE": KeyboardInterrupt()})
-    with pytest.raises(KeyboardInterrupt):
-        go(["--yes", "--no-parquet"], runner, tmp_path)
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 130
     assert runner.closed
     assert any(s.startswith("DROP DATABASE IF EXISTS") for s in runner.log)
     assert runner.log[-1].startswith("SHOW ROLES")
+    out = capsys.readouterr().out
+    assert "teardown: ok" in out
+    assert "the run was interrupted" in out
+    assert "drop by hand" not in out
     data = evidence_of(tmp_path)
     names = [s["name"] for s in data["steps"]]
     assert names[-1] == "teardown"
     assert "snowpark" not in names
     assert names.count("change_capture") == 0
+    assert data["interrupted"] is True
+    assert data["left_behind"] == []
+
+
+def test_an_interrupt_with_a_failed_teardown_and_reconnect_exits_two(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Stuck(FakeRunner):
+        def run(self, sql: str) -> list[tuple[object, ...]]:
+            if sql.startswith("DROP DATABASE"):
+                self.log.append(sql)
+                raise ConnectionError("lost")
+            return super().run(sql)
+
+    calls: list[int] = []
+
+    def connect(config: Config) -> FakeRunner:
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("down")
+        return Stuck(fail={"EXECUTE TASK CORE": KeyboardInterrupt()})
+
+    assert go_with(connect, tmp_path, ["--yes", "--no-parquet"]) == 2
+    assert len(calls) == 2
+    out = capsys.readouterr().out
+    assert "left behind: could not reconnect: OSError: down" in out
+    assert "drop by hand as ACCOUNTADMIN, in this order:" in out
+    assert "  DROP DATABASE IF EXISTS" in out
+    assert "teardown: error" in out
+    data = evidence_of(tmp_path)
+    assert data["interrupted"] is True
+    assert data["left_behind"] == ["could not reconnect: OSError: down"]
+
+
+def test_an_interrupt_with_a_failed_teardown_and_a_good_reconnect(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = FakeRunner(
+        fail={
+            "EXECUTE TASK CORE": KeyboardInterrupt(),
+            "DROP WAREHOUSE": RuntimeError("busy"),
+        }
+    )
+    second = FakeRunner()
+    runners = [first, second]
+    code = go_with(lambda c: runners.pop(0), tmp_path, ["--yes", "--no-parquet"])
+    assert code == 130
+    out = capsys.readouterr().out
+    assert "the run was interrupted" in out and "teardown: ok" in out
+    steps = evidence_of(tmp_path)["steps"]
+    assert steps[-1]["name"] == "teardown_retry"
 
 
 def test_teardown_reports_what_is_left() -> None:
@@ -651,8 +707,7 @@ def test_stop_signals_run_the_teardown(number: int, tmp_path: Path) -> None:
     watched = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
     before = {n: signal.getsignal(n) for n in watched}
     runner = Killer(number, "EXECUTE TASK CORE")
-    with pytest.raises(KeyboardInterrupt):
-        go(["--yes", "--no-parquet"], runner, tmp_path)
+    assert go(["--yes", "--no-parquet"], runner, tmp_path) == 130
     assert runner.closed
     assert any(s.startswith("DROP DATABASE IF EXISTS") for s in runner.log)
     assert runner.log[-1].startswith("SHOW ROLES")
@@ -875,6 +930,9 @@ def test_read_usage_hand_derived() -> None:
     out = read_usage(FakeRunner(), NAMES, results, NO_SCRUB)
     assert out["run_seconds"] == 150.0
     assert out["upper_bound_credits"] == 0.0417
+    note = str(out["upper_bound_note"])
+    assert "Serverless task credits" in note
+    assert "outside the monitor and outside this bound" in note
     short = read_usage(
         FakeRunner(),
         NAMES,

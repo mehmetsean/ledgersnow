@@ -588,8 +588,18 @@ def _time_travel(statement: str, kind: str) -> list[str]:
     return out
 
 
+KNOWN_START = frozenset(
+    "ALTER BEGIN CALL COMMENT COMMIT COPY CREATE DELETE DESC DESCRIBE DROP "
+    "EXECUTE EXPLAIN GET GRANT INSERT LIST MERGE PUT REMOVE REVOKE ROLLBACK "
+    "SELECT SET SHOW TRUNCATE UNDROP UNSET UPDATE USE WITH".split()
+)
+
+
 def check_statement(statement: str) -> list[tuple[str, str]]:
     norm = normalize(statement)
+    first = norm.split(" ", 1)[0]
+    if first not in KNOWN_START:
+        return [(kind_of(statement), "statement does not start with a known keyword")]
     kind = kind_of(statement)
     found = [(kind, m) for m in _time_travel(statement, kind)]
     rule = RULES.get(kind)

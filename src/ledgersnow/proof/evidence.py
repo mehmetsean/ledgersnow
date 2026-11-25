@@ -147,12 +147,16 @@ def results_text(
     started: datetime,
     expected: Mapping[str, int],
     scrub: Scrubber,
+    left: Sequence[str],
+    interrupted: bool,
 ) -> str:
     data = {
         "notice": NOTICE,
         "token": token,
         "started_utc": started.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "expected_journal_lines": dict(expected),
+        "interrupted": interrupted,
+        "left_behind": list(left),
         "steps": [_step(s, scrub) for s in steps],
     }
     return render_json(data, scrub)

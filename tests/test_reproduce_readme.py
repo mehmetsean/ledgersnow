@@ -23,14 +23,20 @@ TABLE = (
     "| medium | 12 | 3618 | 338 | 1 | 2 | 1.2 | 10.7 | 10.8 |\n"
 )
 FRESH = {("medium", 12): (3618, 338, 10.7, 10.8)}
-RANGE_README = "between 1.2 and 1.2 times as long"
-RANGE_DOC = "between 1.2 and 1.2 across the six sets"
+NOTE = "a rerun can show the full rebuild as faster than the incremental path"
 
 
 def test_matching_numbers_give_no_problem() -> None:
     script = load()
-    readme = f"had 10.7 times as many input rows and `[1, 2]` {RANGE_README}"
-    assert script.compare(FRESH, readme, TABLE + RANGE_DOC, [1, 2]) == []
+    readme = f"had 10.7 times as many input rows and `[1, 2]` {NOTE}"
+    assert script.compare(FRESH, readme, TABLE + NOTE, [1, 2]) == []
+
+
+def test_the_headline_number_must_be_in_the_first_section() -> None:
+    script = load()
+    late = f"intro\n## Later\nhad 10.7 times as many input rows and `[1, 2]` {NOTE}"
+    found = script.compare(FRESH, late, TABLE + NOTE, [1, 2])
+    assert found == ["README first section does not say: 10.7 times as many input rows"]
 
 
 def test_each_wrong_number_is_reported() -> None:
@@ -41,31 +47,29 @@ def test_each_wrong_number_is_reported() -> None:
         "benchmark.md row ('medium', 12): expected ['3618', '338', '10.7', '10.8'], "
         "found ['3618', '339', '10.7', '10.8']",
         "README does not say: 10.7 times as many input rows",
-        "README does not say: between 1.2 and 1.2 times as long",
-        "benchmark.md does not say: between 1.2 and 1.2",
+        f"README does not say: {NOTE}",
+        f"benchmark.md does not say: {NOTE}",
         "README does not show the migration list `[1, 2]`",
     ]
 
 
-def test_the_time_ratio_range_comes_from_the_table() -> None:
+def test_the_time_ratio_note_is_required_and_a_range_is_refused() -> None:
     script = load()
-    table = TABLE + "| large | 36 | 1 | 1 | 1 | 1 | 3.3 | 9.0 | 9.0 |\n"
-    listed = script.table_rows(table)
-    ok = script.range_problems(
-        listed,
-        "between 1.2 and 3.3 times as long",
-        "between 1.2 and 3.3 across the six sets",
-    )
-    assert ok == []
-    bad = script.range_problems(listed, "between 1.0 and 3.3 times as long", "x")
-    assert len(bad) == 2
-    grows = script.range_problems(
-        listed,
-        "between 1.2 and 3.3 times as long, larger for the larger sets",
-        "between 1.2 and 3.3 across the six sets",
-    )
-    assert grows == ["the time ratio is described as growing with the data"]
-    assert script.range_problems({}, "", "") == []
+    assert script.time_problems(NOTE, NOTE) == []
+    assert script.time_problems("", NOTE) == [f"README does not say: {NOTE}"]
+    assert script.time_problems(NOTE, "") == [f"benchmark.md does not say: {NOTE}"]
+    for claim in (
+        "between 1.0 and 3.3 times as long",
+        "between 1 and 3 across the six sets",
+    ):
+        assert script.time_problems(f"{NOTE} {claim}", NOTE) == [
+            "README claims a range for the time ratio"
+        ]
+        assert script.time_problems(NOTE, f"{NOTE} {claim}") == [
+            "benchmark.md claims a range for the time ratio"
+        ]
+    grows = script.time_problems(NOTE + " larger for the larger sets", NOTE)
+    assert grows == ["README says the time ratio grows with the data"]
 
 
 def test_missing_table_row_is_reported() -> None:
@@ -115,7 +119,7 @@ def test_fresh_ratios_work_folder_is_inside_the_scratch_folder(
     assert seen == [str(tmp_path / "tmp")]
 
 
-PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 15, 183, 0, 3)
+PHRASE_ARGS = ([78, 96, 130], 382, 304, "2025-03", "123.45", 15, 187, 0, 3)
 
 
 def test_phrases_are_exact_sentences() -> None:
@@ -124,7 +128,7 @@ def test_phrases_are_exact_sentences() -> None:
         "The demo loads 304 journal lines in 3 batches (78, 96, 130)",
         "After a forced reload RAW holds 382 rows and CORE keeps 304",
         "leaves 2025-03 out of balance by 123.45",
-        "The plan has 15 steps and 183 statements",
+        "The plan has 15 steps and 187 statements",
         "not counting the `USE ROLE` line of each step, the preflight checks, "
         "the usage query and the teardown",
         "A second COPY loads no file",
@@ -149,7 +153,7 @@ def test_each_wrong_demo_number_is_reported() -> None:
         ("304 journal", "305 journal"),
         ("382", "383"),
         ("123.45", "123.46"),
-        ("183", "184"),
+        ("187", "188"),
         ("loads no file", "loads 1 files"),
         ("as three roles", "as four roles"),
     ]:

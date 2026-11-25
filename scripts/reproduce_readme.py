@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -74,27 +75,28 @@ def compare(
         phrase = f"{fresh[HEADLINE][2]:.1f} times as many input rows"
         if phrase not in readme:
             problems.append(f"README does not say: {phrase}")
-    problems += range_problems(listed, readme, benchmark_md)
+        elif phrase not in readme.split("\n## ")[0]:
+            problems.append(f"README first section does not say: {phrase}")
+    problems += time_problems(readme, benchmark_md)
     printed = f"`{list(versions)}`"
     if printed not in readme:
         problems.append(f"README does not show the migration list {printed}")
     return problems
 
 
-def range_problems(
-    listed: dict[tuple[str, int], list[str]], readme: str, benchmark_md: str
-) -> list[str]:
-    if not listed:
-        return []
-    ratios = [float(cells[6]) for cells in listed.values()]
-    low, high = f"{min(ratios):.1f}", f"{max(ratios):.1f}"
+TIME_NOTE = "a rerun can show the full rebuild as faster than the incremental path"
+RANGE_CLAIM = re.compile(r"between \d+(?:\.\d+)? and \d+(?:\.\d+)? (?:times|across)")
+
+
+def time_problems(readme: str, benchmark_md: str) -> list[str]:
     problems = []
-    if f"between {low} and {high} times as long" not in readme:
-        problems.append(f"README does not say: between {low} and {high} times as long")
-    if f"between {low} and {high} across the six sets" not in benchmark_md:
-        problems.append(f"benchmark.md does not say: between {low} and {high}")
-    if "larger for the larger sets" in readme + benchmark_md:
-        problems.append("the time ratio is described as growing with the data")
+    for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
+        if TIME_NOTE not in text:
+            problems.append(f"{label} does not say: {TIME_NOTE}")
+        if RANGE_CLAIM.search(text):
+            problems.append(f"{label} claims a range for the time ratio")
+        if "larger for the larger sets" in text:
+            problems.append(f"{label} says the time ratio grows with the data")
     return problems
 
 

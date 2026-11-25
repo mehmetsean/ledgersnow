@@ -31,7 +31,13 @@ STREAM = "RAW.JOURNAL_LINES_STREAM"
 DT = "MART.dt_trial_balance_monthly"
 ANALYSIS = (
     "SELECT COUNT(*) AS rows_seen, COUNT_IF(created_by = '***MASKED***') AS "
-    "masked_rows, COUNT(DISTINCT source_type) AS source_types FROM {db}.MART.FCT_GL_LINE"
+    "masked_rows, COUNT(DISTINCT source_type) AS source_types FROM {db}.{table}"
+)
+NO_SECONDARY = "USE SECONDARY ROLES NONE"
+ROLE_TABLES = (
+    ("LEDGER_LOADER", "CORE.journal_lines"),
+    ("LEDGER_ANALYST", "MART.FCT_GL_LINE"),
+    ("LEDGER_VIEWER", "MART.FCT_GL_LINE"),
 )
 
 
@@ -360,10 +366,12 @@ def security_step(names: ProofNames, sql_dir: Path) -> Step:
     statements.append(
         f"SELECT COUNT(*) AS rows_seen_by_owner FROM {db}.CORE.journal_lines"
     )
-    for dev in ("LEDGER_LOADER", "LEDGER_ANALYST", "LEDGER_VIEWER"):
+    for dev, table in ROLE_TABLES:
         statements.append(f"USE ROLE {names.role(dev)}")
-        statements.append(ANALYSIS.format(db=db))
+        statements.append(NO_SECONDARY)
+        statements.append(ANALYSIS.format(db=db, table=table))
     statements.append(f"USE ROLE {names.run_role}")
+    statements.append(NO_SECONDARY)
     return Step("security", names.run_role, tuple(statements))
 
 

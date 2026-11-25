@@ -132,9 +132,7 @@ def test_placeholders_in_the_doc_are_the_scrub_labels() -> None:
 
 def test_exit_codes_in_the_doc_match_the_runner() -> None:
     line = next(x for x in DOC.splitlines() if x.startswith("Exit codes:"))
-    assert re.findall(r"(\d) (?:when|for)", line) == ["0", "1", "2"]
-    source = (ROOT / "src" / "ledgersnow" / "proof" / "run.py").read_text("utf-8")
-    assert 'return 0 if closing.status == "ok" else 2' in source
+    assert re.findall(r"(\d+) (?:when|for)", line) == ["0", "1", "2", "130"]
 
 
 def test_the_documented_dry_run_command_works() -> None:
@@ -168,3 +166,12 @@ def test_the_readme_describes_what_a_run_creates() -> None:
     )
     assert len(NAMES.every_name()) == 1 + 2 + 1 + 1 + (len(DEV_ROLES) + 1)
     assert "15 steps" in text
+
+
+def test_the_doc_says_serverless_task_credits_are_not_counted() -> None:
+    flat = " ".join(DOC.split())
+    assert (
+        flat.count("serverless task credits") + flat.count("Serverless task credits")
+        >= 2
+    )
+    assert "outside the resource monitor and outside this bound" in flat
