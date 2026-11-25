@@ -1,6 +1,6 @@
 # ledgersnow
 
-Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, four migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, and a pipe definition), and a model of stages and COPY INTO with load metadata. Streams, tasks, the dynamic table, Snowpark code, policies, roles, the release script, the benchmark, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
+Status: nothing has run on Snowflake yet. This repo is an early build of a small Snowflake project for finance ledger data. No test and no workflow connects to a Snowflake account. Built so far: the scaffold, table and column names read from synthbiz, a splitter and text checks for Snowflake SQL, rewrites that turn Snowflake DDL into DuckDB DDL, a migration runner on DuckDB, eight migrations (schemas with RAW landing tables, CORE tables, a stage with two file formats, a pipe definition, two streams, a star schema as views, a dynamic table and a task graph), a model of stages and COPY INTO with load metadata, a model of streams, a MERGE into `CORE` that keeps the newest row per `line_id`, a trial balance, and a benchmark of a full rebuild against the incremental merge. The streams, the tasks and the dynamic table are checked as text and modeled on DuckDB, not run. Snowpark code, policies, roles, the release script, the demo and the proof script are planned and not built. The full plan is in [docs/spec.md](docs/spec.md).
 
 Each feature is planned to carry one of three labels:
 
@@ -25,7 +25,15 @@ The SQL files are in `sql/migrations/`. To apply them on DuckDB by hand:
 .venv/bin/python -c "import duckdb; from pathlib import Path; from ledgersnow.migrate import apply, load_migrations; print(apply(duckdb.connect(), load_migrations(Path('sql/migrations'))))"
 ```
 
-It prints `[1, 2, 3, 4]`.
+It prints `[1, 2, 3, 4, 5, 6, 7, 8]`.
+
+To run the benchmark (DuckDB on this machine, not Snowflake):
+
+```
+.venv/bin/python benchmarks/run.py --sizes medium --months 12
+```
+
+It compares both final tables first and prints the timings only if they match. On the machine in [docs/benchmark.md](docs/benchmark.md) the full rebuild took 1.2 times as long as the incremental merge for the medium set with 12 months (DuckDB, this machine), and read 10.7 times as many rows. The time gain is small at this size and grows with the data (7.8 times for the large set with 36 months). Your numbers differ by machine.
 
 ## Limits
 
@@ -35,7 +43,8 @@ It prints `[1, 2, 3, 4]`.
 - The migration runner works on DuckDB only. A runner for a real account is planned and not built.
 - The COPY INTO model is our reading of the Snowflake documentation, run on DuckDB. It is not Snowflake. [docs/fake-limits.md](docs/fake-limits.md) lists each rule and what is not modeled.
 - The stage, file formats and COPY statements are checked as text only. The pipe definition is written, linted, not run yet.
-- The second layer of reload safety (a MERGE into `CORE`) is planned and not built, so a forced reload duplicates rows in `RAW`.
+- A forced reload duplicates rows in `RAW`. The MERGE into `CORE` on the primary key is the second layer, and a test shows that `CORE` stays the same.
+- The stream model and the task graph check are our reading of the documentation. The root and child tasks, the streams and the dynamic table were never created on Snowflake, and whether the dynamic table can refresh incrementally is unknown.
 - The statement splitter handles single quotes with doubled or backslash escapes, double quotes, `$$` bodies and comments. A file that ends inside an open quote, `$$` body or comment gets a finding.
 - All data is synthetic. See [DATA.md](DATA.md).
 

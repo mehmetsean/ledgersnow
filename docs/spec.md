@@ -1,6 +1,6 @@
 # ledgersnow spec (v0.1)
 
-Status: the scaffold, schema, migration runner, dialect rewrites, SQL text checks, migrations V001 to V004, the stage, file format and COPY INTO model with its first layer of reload rules (the MERGE into `CORE` is not built), and the fake-limits list are built. Everything else below is planned, not built. Nothing has run on Snowflake.
+Status: the scaffold, schema, migration runner, dialect rewrites, SQL text checks, migrations V001 to V008, the stage, file format and COPY INTO model, the change capture step (stream model, MERGE into `CORE` with the dedup rule, task graph, dynamic table, star schema views, trial balance snapshot and the benchmark), the reload safety of both layers and the fake-limits list are built. Everything else below is planned, not built. Nothing has run on Snowflake.
 
 ## Problem
 
@@ -15,7 +15,7 @@ The project is planned not to repeat the dbt models of the sister project ledger
 - Data engineers and analytics engineers who want a compact, checkable Snowflake layout for finance data.
 - Trainers who need a runnable example with known synthetic data, known planted anomalies and an honest list of what was not run.
 
-## Scope (v0.1, built: item 1 and item 2 except the CORE MERGE layer; the rest is planned)
+## Scope (v0.1, built: items 1, 3 and 4 and item 2 except the external stage; the rest is planned)
 
 1. Numbered SQL migrations (`sql/migrations/V001__*.sql` and up) with a runner that records applied versions and checksums in a `meta` table, and refuses a changed file.
 2. Load: internal stage, named file formats (CSV and Parquet), COPY INTO for the synthbiz tables, reload safety, a pipe definition for continuous loading, and an external stage with a storage integration and an `AUTO_INGEST` pipe (written, linted, not run yet).
@@ -61,7 +61,7 @@ The harness (not synthbiz) splits `journal_lines` by `period` and writes one fil
 
 The masked column is `created_by` on `CORE.journal_lines`. The user names used in the security tests are the ones synthbiz plants as unusual posters: `UNUSUAL_USERS` in `src/synthbiz/anomalies.py` at the pinned tag (check: `git show v0.3.0:src/synthbiz/anomalies.py | grep UNUSUAL_USERS` inside the synthbiz checkout). Tests are planned to read the names from the generated `created_by` values of the planted rows listed in `labels.csv`, so no user name is typed into a test by hand.
 
-Flow: stage upload, COPY INTO `RAW` (batch = one period of `journal_lines`, plus the master tables once), an append-only stream on `RAW.journal_lines`, root task checks `SYSTEM$STREAM_HAS_DATA`, child task deduplicates the stream rows and MERGEs them into `CORE.journal_lines` on `line_id`, the dynamic table and `fct_gl_line` read `CORE`. A standard stream is planned on `CORE.journal_lines`, where the MERGE produces updates. The flow has no step that deletes rows from `CORE`, so the standard stream on `CORE` is planned to be shown with updates only.
+Flow: stage upload, COPY INTO `RAW` (batch = one period of `journal_lines`, plus the master tables once), an append-only stream on `RAW.journal_lines`, root task checks `SYSTEM$STREAM_HAS_DATA`, child task deduplicates the stream rows and MERGEs them into `CORE.journal_lines` on `line_id`, the dynamic table and `fct_gl_line` read `CORE`. A standard stream on `CORE.journal_lines` is written as DDL (checked as text) and modeled in Python, where a changed row gives a delete and insert pair. No task consumes it. The flow has no step that deletes rows from `CORE`, so the model shows updates only for the MERGE.
 
 Dedup rule (written before the MERGE, applied to the stream rows):
 
@@ -90,8 +90,8 @@ Facts below were read from the Snowflake documentation on 2026-11-25. Pages are 
 
 Choices:
 
-- Reload safety. (a) Rely on COPY load metadata only: it expires after 64 days and FORCE bypasses it. (b) Chosen: two layers. COPY without FORCE is the first layer. The second layer is a MERGE into `CORE` on the synthbiz primary key, so a duplicate row in `RAW` cannot reach `CORE`. Tests are planned to show both layers, and to show the failure when only layer one exists and FORCE is used.
-- Change capture. (a) Full rebuild of `CORE` after each load. (b) Chosen: a stream on `RAW.journal_lines` and a MERGE task, so the work scales with the new batch. The stream on `RAW` is append-only, because COPY only inserts: a correction is a second row with the same `line_id`, handled by the dedup rule above. A standard stream is planned on `CORE.journal_lines`, which the MERGE updates, to show the paired updates. No step in the flow deletes from `CORE`, so deletes are shown only by the Python model of the rule (a test deletes a row in a model table), and the documented difference from append-only (an append-only stream does not see deletes) is a model result, not a Snowflake result.
+- Reload safety. (a) Rely on COPY load metadata only: it expires after 64 days and FORCE bypasses it. (b) Chosen: two layers. COPY without FORCE is the first layer. The second layer is a MERGE into `CORE` on the synthbiz primary key, so a duplicate row in `RAW` cannot reach `CORE`. Tests show both layers, and show the failure when only layer one exists and FORCE is used.
+- Change capture. (a) Full rebuild of `CORE` after each load. (b) Chosen: a stream on `RAW.journal_lines` and a MERGE task, so the work scales with the new batch. The stream on `RAW` is append-only, because COPY only inserts: a correction is a second row with the same `line_id`, handled by the dedup rule above. A standard stream on `CORE.journal_lines`, which the MERGE updates, is modeled to show the paired updates. No step in the flow deletes from `CORE`, so deletes are shown only by the Python model of the rule (a test deletes a row in a model table), and the documented difference from append-only (an append-only stream does not see deletes) is a model result, not a Snowflake result.
 - Transforms. (a) Tasks only. (b) Chosen: tasks for the MERGE into `CORE`, one dynamic table for the monthly trial balance. This shows both models and keeps the choice visible: a dynamic table is declarative with a lag target, a task graph is explicit about order and failure.
 - Dynamic table refresh mode. (a) `AUTO`. (b) Chosen: `INCREMENTAL`, so creation fails loudly if the query is not supported. If it fails on the real platform, the proof script is planned to retry with `AUTO` and record both results and the mode `SHOW DYNAMIC TABLES` reports. The incremental claim stays unproven until that run.
 - Continuous loading. A pipe on an internal stage with `AUTO_INGEST = FALSE` is built (`sql/migrations/V004__journal_lines_pipe.sql`), written and linted only; calling the ingest REST API needs key pair setup and is outside v0.1. A storage integration, an external stage and a pipe with `AUTO_INGEST = TRUE` are planned as well, in `sql/ops/external_stage.sql`, with placeholder bucket and role names. They are planned to be written and linted, not run, and the proof script does not create them (they need a cloud account).
@@ -108,16 +108,16 @@ Pinned in pyproject (read from PyPI on 2026-11-25): duckdb 2.0.1, MIT; sqlglot 3
 
 | Feature | Local status | How it is tested instead |
 | --- | --- | --- |
-| Tables, views, schemas, CREATE OR REPLACE, window functions, QUALIFY, aggregates | Schemas and tables: ran locally on DuckDB after translation (built). Views, window functions, QUALIFY and aggregates: planned to run locally | Result checks against hand-derived values |
-| MERGE | Planned: run locally (DuckDB supports MERGE INTO from 1.4) | Result checks; dialect differences listed in `dialect.py` |
+| Tables, views, schemas, CREATE OR REPLACE, window functions, QUALIFY, aggregates | Ran locally on DuckDB after translation (built): schemas, tables, the star schema views, the dedup `QUALIFY` and the trial balance aggregate | Result checks against hand-derived values |
+| MERGE | Ran locally on DuckDB (built): the task body of `V008__task_graph.sql` runs as written | Result checks against hand-derived values; no dialect rewrite was needed |
 | Stages, file formats, COPY INTO | Modeled: the harness reads the files with DuckDB and applies the documented load-metadata rule (file name plus checksum, 64 day window, FORCE, LOAD_UNCERTAIN_FILES) with an injected clock | Unit and property tests of the model; the SQL text is parsed. The model is our reading of the docs, not Snowflake |
 | External stage, storage integration, `AUTO_INGEST` pipe | Not run | SQL text checked; "written, linted, not run yet" |
 | `VARIANT`, `PARSE_JSON`, `LATERAL FLATTEN` | Planned to run on DuckDB after a rewrite to its JSON type and `unnest` | Result compared with the CSV rows |
 | Ops queries (`sql/ops/`), `SUSPEND_TASK_AFTER_NUM_FAILURES`, finalizer task | Not run | Structural rule per file; "written, linted, not run yet" |
 | Pipes | Not run | SQL text checked; "written, linted, not run yet" |
-| Streams (append-only on `RAW`, standard on `CORE`) | Not run. A small Python model of the documented rules is planned for the benchmark and the merge tests; the dedup `QUALIFY` is planned to run on DuckDB | SQL text checked; model tests are labeled as a model |
-| Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | Not run | A structural checker reads the DDL (root has schedule, children have AFTER, no cycle, graph size within the documented limits); "written, linted, not run yet" |
-| Dynamic tables | Planned: the query body is planned to run as a view on DuckDB. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior not run | DDL checked for required clauses and lag at least 60 seconds |
+| Streams (append-only on `RAW`, standard on `CORE`) | Not run. A small Python model of the documented rules is built (`fake_stream.py`) and used by the merge, the tests and the benchmark; the dedup `QUALIFY` ran on DuckDB | SQL text checked; model tests are labeled as a model |
+| Tasks, task graphs, `SYSTEM$STREAM_HAS_DATA`, schedules | Not run | The structural checker in `sqlcheck.py` is built: root has schedule, children have AFTER, no cycle, one root per graph, at most 1000 tasks and 100 parents or children per task (https://docs.snowflake.com/en/user-guide/tasks-graphs, read 2026-11-25), children resumed before their parent, and the task body parses; "written, linted, not run yet" |
+| Dynamic tables | The query body ran as a view on DuckDB (built), and a Python function keeps a snapshot table in step by period. `TARGET_LAG`, `REFRESH_MODE` and refresh behavior not run | DDL checked for required clauses and lag at least 60 seconds |
 | Masking and row access policies | Planned: policy bodies are planned to run on DuckDB as macros with a settable session role. Attaching and enforcement not run | Body logic tests; ALTER statements checked as text |
 | Roles and grants | Not run | A grant model built from the SQL files is checked for least privilege rules |
 | Resource monitor, warehouse settings | Not run | Text checks; "written, linted, not run yet" |
@@ -132,15 +132,15 @@ A free emulator: LocalStack publishes a Snowflake emulator image. As read on 202
 
 ## Modules and typed public APIs (src/ledgersnow/)
 
-Built: `schema.py`, `migrate.py`, `dialect.py`, `sqlcheck.py` and `fake_copy.py`. Every other module below is planned and not built. Public functions are planned to be fully typed. `mypy --strict` runs on `src/` and `tests/` together.
+Built: `schema.py`, `migrate.py`, `dialect.py`, `sqlcheck.py`, `fake_copy.py`, `fake_stream.py` and `warehouse.py`. Every other module below is planned and not built. Public functions are planned to be fully typed. `mypy --strict` runs on `src/` and `tests/` together.
 
 - `schema.py`: `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[str, ...], primary_key: tuple[str, ...])`; `TABLES: Mapping[str, TableSpec]` read from synthbiz; `def columns(table: str) -> list[str]`.
 - `migrate.py`: `class MigrationError(ValueError)`; `@dataclass(frozen=True) class Migration(version: int, name: str, sql: str, checksum: str)`; `def load_migrations(folder: Path) -> list[Migration]` (gaps, duplicates and bad names raise); `def apply(conn: Connection, migrations: Sequence[Migration]) -> list[int]` (applies only new versions, raises if an applied checksum changed).
 - `dialect.py`: `def to_duckdb(statement: str) -> str | None` (None means "skip, not runnable", with the reason in `SKIPPED: Mapping[str, str]`); each rewrite has a test.
 - `sqlcheck.py`: `@dataclass(frozen=True) class Finding(file: str, statement_no: int, kind: str, message: str)`; `def check_file(path: Path) -> list[Finding]`; `def split_statements(text: str) -> list[str]` (handles `$$` bodies and quoted semicolons).
 - `fake_copy.py`: `class CopyError(ValueError)`; `@dataclass(frozen=True) class StagedFile(name, path, checksum, staged_at)`; `@dataclass(frozen=True) class LoadRecord(table: str, file_name: str, checksum: str, loaded_at: datetime)`; `@dataclass(frozen=True) class CopyResult(files_loaded, files_skipped, files_uncertain, rows_loaded)`; `class FakeStage(folder)` with `put(source, *, now, name=None)` and `files()`; `def copy_into(conn, table: str, stage: FakeStage, pattern: str, *, force: bool = False, load_uncertain: bool = False, now: datetime, batch_id: str | None = None) -> CopyResult`; `def load_history(conn, table) -> list[LoadRecord]`.
-- `fake_stream.py` (planned): `class FakeStream(source: str, append_only: bool)` with `def read(conn) -> list[Change]` and `def consume(conn) -> int`, modeling only the rules in the Design section.
-- `warehouse.py` (planned): `def load_batch(conn, batch: Batch) -> BatchResult`; `def merge_core(conn, stream: FakeStream) -> int`; `def build_mart(conn) -> None`.
+- `fake_stream.py`: `class StreamError(ValueError)`; `@dataclass(frozen=True) class Change(action: str, is_update: bool, row: tuple[object, ...])`; `class FakeStream(source: str, append_only: bool, key: Sequence[str] = ())` with `read(conn) -> list[Change]`, `consume(conn) -> int`, `materialize(conn, target) -> int`, `advance(conn)`, `reset(conn)` and `columns(conn)`, modeling only the rules in the Design section. A standard stream needs key columns. State lives in `META.stream_*` tables.
+- `warehouse.py`: `@dataclass(frozen=True) class Batch(table, path, name, batch_id, stage, now, force=False)`; `class BatchResult`; `def load_batch(conn, batch: Batch) -> BatchResult`; `def split_journal_lines(source: Path, out: Path) -> list[Path]`; `def merge_core(conn, stream: FakeStream) -> int` (runs the MERGE from the task body in `V008__task_graph.sql`, one transaction, offset moves at commit); `def merge_accounts(conn) -> int`; `def build_mart(conn, *, full: bool = False) -> None` (refreshes `MART.trial_balance_snapshot`, the fake of the dynamic table, for the periods that changed). Both modules are repo tools: they read `sql/` from the repo folder and are not packaged for use outside it.
 - `policy.py` (planned): `def install_macros(conn: Connection, policy_sql: Path) -> list[str]` (creates DuckDB macros from the policy bodies in `sql/security/policies.sql`, so the SQL under test is the SQL that ships); `def with_session_roles(conn: Connection, roles: Sequence[str]) -> None`.
 - `grants.py` (planned): `@dataclass(frozen=True) class Grant(privilege: str, object_kind: str, object_name: str, role: str)`; `def parse_grants(text: str) -> list[Grant]`; `def check_least_privilege(grants: Sequence[Grant]) -> list[str]`.
 - `snow/` (planned; Snowpark code, handler functions with no Snowflake import at module level except `Session` type hints): `sp_reconcile.py` with `def reconcile(session: Session, period: str) -> str` (stored procedure handler; reads `CORE.journal_lines`, writes `META.reconcile_result`, returns a one line summary), and `udf_aging.py` with `def aging_bucket(days_past_due: int | None) -> str | None` (scalar UDF handler).
@@ -153,7 +153,7 @@ Planned design: N rows in a batch, T total rows in `CORE`, F staged files, R rol
 
 ## Tests
 
-Planned tests, except the migration, dialect and SQL text items: pytest with `-n 2` at most. Coverage target 90 percent lines on `src/`, with branch coverage on.
+Built: the migration, dialect, SQL text, load, change capture, star schema, reload, incremental, stream, differential and regression items below. Planned: the Snowpark, semi-structured, security, release and ops items and the masking property. pytest runs with `-n 2` at most. Coverage target 90 percent lines on `src/`, with branch coverage on.
 
 - Migrations: files load in order; a gap, a duplicate version, a bad file name and a changed checksum each raise a named error (exact `match` strings with `re.escape`); a version recorded as applied but missing from the folder raises; applying twice applies nothing the second time; a failure inside a migration (including a non-database error) rolls back; an empty folder returns an empty list.
 - Dialect: one test per rewrite rule with a hand-written input and output; a property test that a statement with no rewrite keyword is unchanged and quoted text is never changed; a test that every migration either translates or appears in `SKIPPED` with a reason.
@@ -162,7 +162,7 @@ Planned tests, except the migration, dialect and SQL text items: pytest with `-n
 - Change capture: two rows with the same `line_id` in `RAW` (a correction) leave one row after the dedup `QUALIFY`, the one with the newest `_loaded_at`, then the largest `_file_name`, then the largest `_file_row_number` (one case per tie-break); an append-only model never returns a delete; a MERGE of batch N then batch N plus a corrected row gives the hand-derived `CORE` state; the model of a standard stream returns a delete and insert pair for a changed row (this is the model of the documented rule, since the flow has no step that deletes from `CORE`); the model of an append-only stream does not return deletes; consuming advances the offset and a second read is empty; two source rows with the same key in one batch are deduplicated before MERGE (the nondeterminism case).
 - Semi-structured: the seeded JSON copy of `chart_of_accounts` flattens to the same rows as the CSV, with a row count above zero; an empty array gives zero rows; a text that is not JSON raises a named error.
 - Ops SQL: each file under `sql/ops/` passes its structural rule, and each rule has a negative case (a missing time bound, a wrong view name, a finalizer with no root task, a missing `SUSPEND_TASK_AFTER_NUM_FAILURES`). The external stage file has a negative case for a missing storage integration.
-- Star schema and dynamic table body: trial balance totals match an independent pure Python sum over the CSV; debits equal credits for every period in clean data; planted unbalanced entries from `labels.csv` show up as nonzero differences, with a row count above zero; a five-entry hand-derived fixture.
+- Star schema and dynamic table body: trial balance totals match an independent pure Python sum over the CSV; debits equal credits for every period in clean data; an unbalanced line planted by the test shows up as a nonzero difference for its period (synthbiz v0.3.0 has no anomaly type that unbalances a period, so `labels.csv` cannot supply one); a five-entry hand-derived fixture.
 - Snowpark: `reconcile` run in local testing mode on a small table gives the hand-derived summary and writes the result table; `aging_bucket` boundaries (0, 30, 31, 60, 61, 90, 91, None, negative); the registration SQL for both objects is text checked. Tests that need local testing mode skip with a clear message if the extra is missing, and the local check installs it.
 - Security: policy body macros: an analyst role sees the clear `created_by` value, any other role and the empty role set see the mask; the row access body returns true only for the mapped `source_type` values per role, and an unmapped role sees zero rows; the grant model: no role other than the owner role holds OWNERSHIP, no direct grants to `PUBLIC`, no `ALL PRIVILEGES`, every non-owner role has `USAGE` on exactly the warehouse it needs, the loader cannot read `MART`, readers cannot write anywhere, no role cycle. Attachment and enforcement are not run.
 - Release script: statements are built by one tested function; the proof step that reads policy references on the clone is built by the same function; `AT (OFFSET => -n)` appears only with a clone and never in a statement that writes; a clone name that is not `[A-Z0-9_]{1,60}` is refused; text checks on the output.
@@ -170,15 +170,15 @@ Planned tests, except the migration, dialect and SQL text items: pytest with `-n
 - Differential test: one naive reference trial balance written in the test from the spec, compared with the SQL result on random small ledgers.
 - Regression: golden row counts for seed 42 (small) with hand-derived totals beside them, not only a hash.
 
-## Benchmark (planned, benchmarks/run.py, built with change capture)
+## Benchmark (built, benchmarks/run.py)
 
-Question: how much work does a batch apply save over a full rebuild, on the DuckDB fake? Planned inputs: synthbiz seed 42, sizes small, medium and large, 12 and 36 months. The last period is planned to arrive as a new batch after the earlier ones are loaded. Baseline: drop and rebuild `CORE` and the trial balance from all of `RAW`. Candidate: apply only the new batch with the stream model and MERGE. Equality of the final tables (sorted row hash) is planned to be asserted before any number is printed. Planned metrics: rows read, rows written, median wall time of 5 runs, on this machine. The ratio of the median wall time of the full rebuild to the median wall time of the incremental path is the headline number. The row ratio is context.
+Question: how much work does a batch apply save over a full rebuild, on the DuckDB fake? Inputs: synthbiz seed 42, sizes small, medium and large, 12 and 36 months. The last period arrives as a new batch after the earlier ones are loaded. Baseline: delete `CORE.journal_lines`, reset the stream and rebuild `CORE` and the trial balance snapshot from all of `RAW`. Candidate: apply only the new batch with the stream model and MERGE. The script compares a hash of the sorted rows of both final tables and stops before printing any number if they differ. Metrics: rows read, rows written, median wall time of 5 runs, on this machine. The ratio of the median wall time of the full rebuild to the median wall time of the incremental path is the headline number. The row ratios are context. Rows read and written are counted from the tables, not taken from an engine counter.
 
-What it is planned to show: the merge logic touches N rows instead of T. What it does not show: Snowflake credits, micro-partition behavior, warehouse start time, or the cost of the stream and task machinery. The stream here is a Python offset. docs/benchmark.md is planned to say so in its first paragraph and to print the machine line and exact commands.
+What it shows: the merge logic touches N rows instead of T. What it does not show: Snowflake credits, micro-partition behavior, warehouse start time, or the cost of the stream and task machinery. The stream here is a Python offset. [benchmark.md](benchmark.md) says so in its first paragraph and prints the machine line, the commands and the table.
 
 ## README numbers
 
-Planned: `scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs, and `make check` is planned to run it. It does not exist yet. Planned headline number: the median wall time of the full rebuild divided by the median wall time of the incremental path, from `benchmarks/run.py`, for the seed 42 medium dataset, labeled "DuckDB, this machine". The ratio of rows written is printed next to it as context.
+Planned: `scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs, and `make check` is planned to run it. It does not exist yet. Today the README number is checked by hand with the command in [benchmark.md](benchmark.md). Headline number: the median wall time of the full rebuild divided by the median wall time of the incremental path, from `benchmarks/run.py`, for the seed 42 medium dataset with 12 months, labeled "DuckDB, this machine". The ratio of rows written is printed next to it as context.
 
 ## Cost note
 
@@ -190,13 +190,13 @@ No prices appear in this project. The cost note (planned, not written) is in cre
 
 ## CI
 
-The README says which checks ran locally. One workflow runs the same targets as `make check` (lint, types, dashes, sql, test). Planned additions: pytest with `-n 2`, the benchmark in quick mode (equality only), and `scripts/reproduce_readme.py --check`. The Python version is pinned in `.python-version`, which the Makefile reads. No job uses Snowflake credentials, and the proof script is planned never to be imported by tests.
+The README says which checks ran locally. One workflow runs the same targets as `make check` (lint, types, dashes, sql, test). pytest runs with `-n 2` and includes the benchmark in quick mode (equality only). Planned addition: `scripts/reproduce_readme.py --check`. The Python version is pinned in `.python-version`, which the Makefile reads. No job uses Snowflake credentials, and the proof script is planned never to be imported by tests.
 
 ## Planned order of work
 
 1. (Built.) Scaffold, schema from synthbiz, numbered migrations, the DuckDB harness (`dialect.py`, `sqlcheck.py`), and the written list of what the fake cannot run.
 2. (Built, except the MERGE into `CORE` and the external stage files.) Load: stage, file formats, COPY model, reload safety, the pipe definition, property tests; then the external stage, storage integration and `AUTO_INGEST` pipe.
-3. Change capture: stream model, dedup rule, task graph, MERGE into `CORE`, the dynamic table, the small star schema, and the benchmark. A walking skeleton runs end to end at this step.
+3. (Built.) Change capture: stream model, dedup rule, task graph, MERGE into `CORE`, the dynamic table, the small star schema, and the benchmark. A walking skeleton runs end to end at this step.
 4. Snowpark and semi-structured data: one stored procedure and one function with local testing mode tests, and the seeded JSON copy with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN`.
 5. Security as code: roles, grants, one masking policy, one row access policy, tests.
 6. Cost and safe releases: resource monitor, warehouse settings, clustering note, the release script with clone and Time Travel, and the ops SQL under `sql/ops/`.
@@ -222,7 +222,7 @@ The proof script does not create the storage integration, because that needs `AC
 
 The script has `--dry-run` (prints every statement, connects to nothing), which tests use. Trial account facts: https://docs.snowflake.com/en/user-guide/admin-trial-account
 
-## Repo layout (planned; only schema, migrate, dialect, sqlcheck and fake_copy exist today)
+## Repo layout (planned; only schema, migrate, dialect, sqlcheck, fake_copy, fake_stream and warehouse exist today)
 
 ```
 sql/migrations/        V001__*.sql and up
@@ -255,7 +255,9 @@ See docs/adr. Options and sources for each choice are in the Design section abov
 - Some features may need a higher Snowflake edition than the account has. The proof script records that as a result and does not hide it.
 - The dynamic table may not support incremental refresh for this query. This is unknown until the proof run.
 - Clustering, time travel and clone are shown on tiny data and say nothing about speed or cost at scale.
-- Benchmark numbers are DuckDB on one machine and say nothing about Snowflake credits.
+- Benchmark numbers are DuckDB on one machine and say nothing about Snowflake credits. At 12 months the time gain is small, because fixed costs (a transaction, the stream table) dominate.
+- The COPY model skips a file whose name and checksum were loaded before, so putting back older content under the same name is skipped, and `CORE` keeps the newer rows. Snowflake may behave differently. A test records this.
+- The append-only stream model keeps a DuckDB `rowid` offset and assumes the source only gets inserts, as `RAW` does with COPY.
 - Streams and tasks have timing behavior (schedule jitter, stream staleness) that no local test covers.
 
 ## Data and license

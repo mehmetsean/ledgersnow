@@ -11,3 +11,5 @@
 - Migrations V003 (stage and two named file formats) and V004 (a pipe definition, written and not run).
 - Model of stages and COPY INTO with load metadata: 64 day window, force, uncertain files, one transaction per call, column checks for CSV and Parquet, and reload property tests.
 - The `sql/load/copy_journal_lines.sql` COPY statements, checked as text.
+- Change capture: stream model, migrations V005 to V008 (streams, star schema views, dynamic table, task graph), the MERGE into `CORE` with the dedup rule, a trial balance snapshot, and task graph rules in the SQL text check.
+- Benchmark of a full rebuild against the incremental merge, with an equality check before any number is printed.
