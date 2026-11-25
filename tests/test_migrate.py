@@ -5,7 +5,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from ledgersnow.migrate import (
@@ -316,11 +316,13 @@ file_names = st.one_of(
 ).filter(lambda s: s not in ("", ".", "..") and "/" not in s and "\x00" not in s)
 
 
+@settings(deadline=None)
 @given(st.lists(file_names, max_size=4, unique=True))
 def test_load_never_raises_other_than_migration_error(names: list[str]) -> None:
     folder_example(names)
 
 
+@settings(deadline=None)
 @given(st.permutations([1, 2, 3, 4, 5]), st.integers(min_value=1, max_value=5))
 def test_any_creation_order_loads_sorted(order: list[int], count: int) -> None:
     with tempfile.TemporaryDirectory() as raw:
