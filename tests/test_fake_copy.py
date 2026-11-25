@@ -153,6 +153,18 @@ def test_old_file_without_history_is_uncertain_and_loads_on_request(
     assert count(conn, "vendors") == 1
 
 
+def test_uncertain_ignores_the_age_of_the_first_load(
+    conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
+) -> None:
+    stage.put(vendors_csv(tmp_path, "old.csv", ["V1,A,x,1"]), now=T0)
+    stage.put(vendors_csv(tmp_path, "new.csv", ["V2,B,y,2"]), now=T0 + 60 * DAY)
+    later = T0 + 70 * DAY
+    first = copy_into(conn, "vendors", stage, "new.csv", now=later - 10 * DAY)
+    assert first.files_loaded == 1
+    result = copy_into(conn, "vendors", stage, "old.csv", now=later)
+    assert (result.files_loaded, result.files_uncertain) == (0, 1)
+
+
 def test_file_staged_exactly_64_days_ago_is_not_uncertain(
     conn: duckdb.DuckDBPyConnection, stage: FakeStage, tmp_path: Path
 ) -> None:
