@@ -71,7 +71,7 @@ To run the benchmark (DuckDB on this machine, not Snowflake):
 .venv/bin/python benchmarks/run.py --sizes medium --months 12
 ```
 
-It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run: in [docs/benchmark.md](docs/benchmark.md) the full rebuild took between 1.0 and 3.3 times as long as the incremental path across six sets. `make check` compares this range with the table in that file. Treat the time ratio as a rough range.
+It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run, and at 12 months the two paths take about the same time, so a rerun can show the full rebuild as faster than the incremental path (a time ratio below 1.0). [docs/benchmark.md](docs/benchmark.md) records one session, and `make check` compares only the row columns of that table. Quote the row ratio, not a time ratio.
 
 ## What ran locally and what did not
 

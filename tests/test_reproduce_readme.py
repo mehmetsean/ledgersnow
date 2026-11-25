@@ -23,14 +23,13 @@ TABLE = (
     "| medium | 12 | 3618 | 338 | 1 | 2 | 1.2 | 10.7 | 10.8 |\n"
 )
 FRESH = {("medium", 12): (3618, 338, 10.7, 10.8)}
-RANGE_README = "between 1.2 and 1.2 times as long"
-RANGE_DOC = "between 1.2 and 1.2 across the six sets"
+NOTE = "a rerun can show the full rebuild as faster than the incremental path"
 
 
 def test_matching_numbers_give_no_problem() -> None:
     script = load()
-    readme = f"had 10.7 times as many input rows and `[1, 2]` {RANGE_README}"
-    assert script.compare(FRESH, readme, TABLE + RANGE_DOC, [1, 2]) == []
+    readme = f"had 10.7 times as many input rows and `[1, 2]` {NOTE}"
+    assert script.compare(FRESH, readme, TABLE + NOTE, [1, 2]) == []
 
 
 def test_each_wrong_number_is_reported() -> None:
@@ -41,31 +40,29 @@ def test_each_wrong_number_is_reported() -> None:
         "benchmark.md row ('medium', 12): expected ['3618', '338', '10.7', '10.8'], "
         "found ['3618', '339', '10.7', '10.8']",
         "README does not say: 10.7 times as many input rows",
-        "README does not say: between 1.2 and 1.2 times as long",
-        "benchmark.md does not say: between 1.2 and 1.2",
+        f"README does not say: {NOTE}",
+        f"benchmark.md does not say: {NOTE}",
         "README does not show the migration list `[1, 2]`",
     ]
 
 
-def test_the_time_ratio_range_comes_from_the_table() -> None:
+def test_the_time_ratio_note_is_required_and_a_range_is_refused() -> None:
     script = load()
-    table = TABLE + "| large | 36 | 1 | 1 | 1 | 1 | 3.3 | 9.0 | 9.0 |\n"
-    listed = script.table_rows(table)
-    ok = script.range_problems(
-        listed,
-        "between 1.2 and 3.3 times as long",
-        "between 1.2 and 3.3 across the six sets",
-    )
-    assert ok == []
-    bad = script.range_problems(listed, "between 1.0 and 3.3 times as long", "x")
-    assert len(bad) == 2
-    grows = script.range_problems(
-        listed,
-        "between 1.2 and 3.3 times as long, larger for the larger sets",
-        "between 1.2 and 3.3 across the six sets",
-    )
-    assert grows == ["the time ratio is described as growing with the data"]
-    assert script.range_problems({}, "", "") == []
+    assert script.time_problems(NOTE, NOTE) == []
+    assert script.time_problems("", NOTE) == [f"README does not say: {NOTE}"]
+    assert script.time_problems(NOTE, "") == [f"benchmark.md does not say: {NOTE}"]
+    for claim in (
+        "between 1.0 and 3.3 times as long",
+        "between 1 and 3 across the six sets",
+    ):
+        assert script.time_problems(f"{NOTE} {claim}", NOTE) == [
+            "README claims a range for the time ratio"
+        ]
+        assert script.time_problems(NOTE, f"{NOTE} {claim}") == [
+            "benchmark.md claims a range for the time ratio"
+        ]
+    grows = script.time_problems(NOTE + " larger for the larger sets", NOTE)
+    assert grows == ["README says the time ratio grows with the data"]
 
 
 def test_missing_table_row_is_reported() -> None:
