@@ -805,6 +805,45 @@ def test_when_the_reconnect_fails_the_drop_statements_are_printed(
     assert evidence_of(tmp_path)["steps"][-1]["status"] == "error"
 
 
+def full_disk(*args: object) -> Path:
+    raise OSError("disk full")
+
+
+def test_a_failed_save_still_shows_left_behind_and_returns_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run, "save", full_disk)
+    calls: list[int] = []
+
+    def connect(config: Config) -> FakeRunner:
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("down")
+        return Dying()
+
+    assert go_with(connect, tmp_path, ["--yes", "--no-parquet"]) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert "evidence not written: OSError" in out
+    assert any(x.startswith("left behind: ") for x in out)
+    at = out.index("drop by hand as ACCOUNTADMIN, in this order:")
+    assert at < out.index("evidence not written: OSError")
+    assert out[-1] == "teardown: error"
+
+
+def test_a_failed_save_after_a_clean_teardown_returns_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(run, "save", full_disk)
+    assert go(["--yes", "--no-parquet"], FakeRunner(), tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "evidence not written: OSError" in out
+    assert "teardown: ok" in out
+
+
 def test_signal_helpers_do_nothing_outside_the_main_thread() -> None:
     errors: list[BaseException] = []
 

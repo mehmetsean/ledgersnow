@@ -487,6 +487,37 @@ def second_teardown(
     return again, now_left
 
 
+def show_left(names: ProofNames, left: Sequence[str], closing: StepResult) -> None:
+    for item in left:
+        print(f"left behind: {item}")
+    if closing.status != "ok":
+        print("drop by hand as ACCOUNTADMIN, in this order:")
+        for _, sql in teardown_statements(names):
+            print(f"  {sql};")
+
+
+def save_quietly(
+    base: Path,
+    started: datetime,
+    names: ProofNames,
+    results: Sequence[StepResult],
+    usage: Mapping[str, object],
+    expected: Mapping[str, int],
+    scrub: Scrubber,
+    left: Sequence[str],
+    interrupted: bool,
+) -> bool:
+    try:
+        saved = save(
+            base, started, names, results, usage, expected, scrub, left, interrupted
+        )
+    except Exception as err:
+        print(f"evidence not written: {type(err).__name__}")
+        return False
+    print(f"evidence written to {clean(saved, scrub, 200)}")
+    return True
+
+
 def run_all(
     runner: Runner,
     names: ProofNames,
@@ -518,21 +549,17 @@ def run_all(
                     reconnect, names, scrub, results, closing, left
                 )
     finally:
-        saved = save(
+        show_left(names, left, closing)
+        write_failed = not save_quietly(
             base, started, names, results, usage, expected, scrub, left, interrupted
         )
-        print(f"evidence written to {clean(saved, scrub, 200)}")
     counts = {s: sum(1 for r in results if r.status == s) for s in ("ok", "error")}
     print(f"steps ok: {counts['ok']}, steps with an error: {counts['error']}")
-    for item in left:
-        print(f"left behind: {item}")
-    if closing.status != "ok":
-        print("drop by hand as ACCOUNTADMIN, in this order:")
-        for _, sql in teardown_statements(names):
-            print(f"  {sql};")
     print(f"teardown: {closing.status}")
     if closing.status != "ok":
         return 2
+    if write_failed:
+        return 1
     if interrupted:
         print("the run was interrupted")
         return 130
