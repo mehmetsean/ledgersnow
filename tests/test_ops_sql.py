@@ -68,3 +68,15 @@ def test_clustering_key_columns_exist_in_the_table() -> None:
     assert alter == "ALTER TABLE CORE.JOURNAL_LINES CLUSTER BY (PERIOD, ACCOUNT_ID)"
     names = [c.upper() for c in columns("journal_lines")]
     assert "PERIOD" in names and "ACCOUNT_ID" in names
+
+
+def test_migrations_use_the_warehouse_that_the_ops_file_creates() -> None:
+    folder = OPS.parent / "migrations"
+    found = set()
+    for path in folder.glob("*.sql"):
+        text = path.read_text(encoding="utf-8")
+        found.update(re.findall(r"\bWAREHOUSE = (\w+)", text, re.IGNORECASE))
+    assert found == {"LEDGER_WH"}
+    assert statements("warehouse.sql")[0].startswith(
+        "CREATE WAREHOUSE IF NOT EXISTS LEDGER_WH "
+    )
