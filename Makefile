@@ -12,7 +12,7 @@ lint:
 	$(VENV)/bin/ruff check . && $(VENV)/bin/ruff format --check .
 
 types:
-	$(VENV)/bin/mypy --strict src tests
+	$(VENV)/bin/mypy --strict src tests benchmarks
 
 dashes:
 	@! LC_ALL=C git grep -nIP --untracked '$(DASHRE)' -- .

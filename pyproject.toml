@@ -51,7 +51,7 @@ ignore = ["E501"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "benchmarks"]
 
 [[tool.mypy.overrides]]
 module = "synthbiz.*"
