@@ -108,8 +108,8 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
 NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
 COUNT_RULE = (
     "not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line "
-    "that the script sends after every `USE ROLE`, the preflight checks, "
-    "the usage query and the teardown"
+    "at the start of each step, the preflight checks, the usage query and "
+    "the teardown"
 )
 
 

@@ -307,9 +307,24 @@ def test_dry_run_header_and_teardown_tail(capsys: pytest.CaptureFixture[str]) ->
     lines = capsys.readouterr().out.splitlines()
     assert len([x for x in lines if x.startswith("-- step ")]) == 16
     start = lines.index("-- teardown (ACCOUNTADMIN, runs in a finally block)")
+    pair = ["USE ROLE ACCOUNTADMIN;", "USE SECONDARY ROLES NONE;"]
     drops = [t for _, t in teardown_statements(NAMES)]
-    assert lines[start + 1 : start + 1 + len(drops)] == [f"{t};" for t in drops]
+    assert lines[start + 1 : start + 3] == pair
+    assert lines[start + 3 : start + 3 + len(drops)] == [f"{t};" for t in drops]
     assert lines[start - 1] == f"{usage_statement(NAMES)};"
+    usage = lines.index("-- usage (ACCOUNTADMIN)")
+    assert lines[usage + 1 : start - 1] == pair
+
+
+def test_dry_run_has_the_reset_after_every_role_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--dry-run", "--token", TOKEN], env={}) == 0
+    lines = capsys.readouterr().out.splitlines()
+    roles = [i for i, x in enumerate(lines) if x.startswith("USE ROLE ")]
+    assert len(roles) == 17 + 4 + 2
+    for at in roles:
+        assert lines[at + 1] == "USE SECONDARY ROLES NONE;"
 
 
 def test_dry_run_random_token(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1219,6 +1234,24 @@ def test_teardown_still_drops_when_the_role_switch_fails() -> None:
     assert any(s.startswith("DROP ") for s in runner.log)
 
 
+def test_teardown_still_drops_when_the_reset_fails() -> None:
+    runner = FakeRunner(fail={"SECONDARY": RuntimeError("no reset")})
+    result, _ = teardown(runner, NAMES, NO_SCRUB)
+    assert result.status == "error"
+    assert runner.log[:2] == ADMIN_PAIR
+    drops = [t for _, t in teardown_statements(NAMES)]
+    assert runner.log[2 : 2 + len(drops)] == drops
+
+
+@pytest.mark.parametrize("needle", ["USE ROLE", "SECONDARY"])
+def test_read_usage_skips_the_query_when_the_role_pair_fails(needle: str) -> None:
+    runner = FakeRunner(fail={needle: RuntimeError("denied")})
+    out = read_usage(runner, NAMES, [], NO_SCRUB)
+    assert usage_statement(NAMES) not in runner.log
+    assert str(out["account_usage_note"]).startswith("not readable")
+    assert out["account_usage_credits"] is None
+
+
 def test_read_usage_sends_the_pair_before_the_usage_query() -> None:
     runner = FakeRunner()
     read_usage(runner, NAMES, [], NO_SCRUB)
@@ -1227,10 +1260,13 @@ def test_read_usage_sends_the_pair_before_the_usage_query() -> None:
 
 def test_no_bare_use_role_outside_the_helper() -> None:
     root = Path(run.__file__).parent
+    sql_root = root.parents[2] / "sql"
+    assert sql_root.is_dir()
+    paths = [*sorted(root.glob("*.py")), *sorted(sql_root.rglob("*.sql"))]
     found = []
-    for path in sorted(root.glob("*.py")):
+    for path in paths:
         for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
-            if "USE ROLE" in line and "def role_statements" not in line:
+            if re.search(r"use\s+role", line, re.IGNORECASE):
                 found.append((path.name, number, line.strip()))
     assert found == [
         ("plan.py", found[0][1], 'return [f"USE ROLE {role}", NO_SECONDARY]')

@@ -149,8 +149,8 @@ def test_phrases_are_exact_sentences() -> None:
         "leaves 2025-03 out of balance by 123.45",
         "The plan has 17 steps and 190 statements",
         "not counting the `USE ROLE` line and the `USE SECONDARY ROLES NONE` line "
-        "that the script sends after every `USE ROLE`, the preflight checks, "
-        "the usage query and the teardown",
+        "at the start of each step, the preflight checks, the usage query and "
+        "the teardown",
         "A second COPY loads no file",
         "the `created_by` column as three roles see it",
     ]

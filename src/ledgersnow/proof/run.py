@@ -305,8 +305,10 @@ def render_plan(names: ProofNames, steps: Sequence[Step]) -> list[str]:
         lines += [f"{sql};" for sql in role_statements(step.role)]
         lines += [f"{sql};" for sql in step.statements]
     lines.append("-- usage (ACCOUNTADMIN)")
+    lines += [f"{sql};" for sql in role_statements(ACCOUNT_ROLE)]
     lines.append(f"{usage_statement(names)};")
     lines.append("-- teardown (ACCOUNTADMIN, runs in a finally block)")
+    lines += [f"{sql};" for sql in role_statements(ACCOUNT_ROLE)]
     lines += [f"{sql};" for _, sql in teardown_statements(names)]
     lines += [f"{sql};" for sql in exists_statements(names)]
     return lines
