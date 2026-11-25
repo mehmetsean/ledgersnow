@@ -1,0 +1,106 @@
+import duckdb
+import pytest
+
+from ledgersnow.dialect import SKIPPED, to_duckdb
+
+SKIPPED_SAMPLES = [
+    ("CREATE STAGE", "CREATE STAGE IF NOT EXISTS RAW.st"),
+    ("CREATE FILE FORMAT", "CREATE FILE FORMAT RAW.ff TYPE = CSV"),
+    ("CREATE PIPE", "CREATE PIPE RAW.p AS COPY INTO RAW.t FROM @RAW.st"),
+    ("CREATE STREAM", "CREATE STREAM RAW.s ON TABLE RAW.t"),
+    ("CREATE TASK", "CREATE TASK META.t AFTER META.r AS CALL META.p()"),
+    ("ALTER TASK", "ALTER TASK META.t RESUME"),
+    ("CREATE DYNAMIC TABLE", "CREATE DYNAMIC TABLE MART.d TARGET_LAG = '1 minute'"),
+    ("CREATE MASKING POLICY", "CREATE MASKING POLICY SECURITY.m AS (v VARCHAR)"),
+    ("CREATE ROW ACCESS POLICY", "CREATE ROW ACCESS POLICY SECURITY.r AS (s VARCHAR)"),
+    ("ALTER TABLE POLICY", "ALTER TABLE CORE.t ADD ROW ACCESS POLICY S.r ON (a)"),
+    ("CREATE RESOURCE MONITOR", "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5"),
+    ("CREATE WAREHOUSE", "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = XSMALL"),
+    ("CREATE ROLE", "CREATE ROLE loader"),
+    ("GRANT", "GRANT USAGE ON SCHEMA RAW TO ROLE loader"),
+    ("REVOKE", "REVOKE USAGE ON SCHEMA RAW FROM ROLE loader"),
+    ("USE", "USE ROLE SYSADMIN"),
+    ("UNDROP", "UNDROP TABLE CORE.t"),
+]
+
+
+def test_samples_cover_every_skipped_kind() -> None:
+    assert {kind for kind, _ in SKIPPED_SAMPLES} == set(SKIPPED)
+
+
+@pytest.mark.parametrize("kind, statement", SKIPPED_SAMPLES)
+def test_skipped_statement_returns_none(kind: str, statement: str) -> None:
+    assert to_duckdb(statement) is None
+
+
+def test_every_skip_has_a_reason() -> None:
+    assert all(reason.strip() for reason in SKIPPED.values())
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("a NUMBER(18,0)", "a BIGINT"),
+        ("a number(18, 0)", "a BIGINT"),
+        ("a NUMBER(1,0)", "a BIGINT"),
+        ("a NUMBER(19,0)", "a DECIMAL(19,0)"),
+        ("a NUMBER(38,0)", "a DECIMAL(38,0)"),
+        ("a NUMBER(10,2)", "a DECIMAL(10,2)"),
+    ],
+)
+def test_rewrite_number(source: str, expected: str) -> None:
+    assert to_duckdb(f"CREATE TABLE t ({source})") == f"CREATE TABLE t ({expected})"
+
+
+@pytest.mark.parametrize(
+    "source", ["TIMESTAMP_NTZ", "timestamp_ntz(9)", "TIMESTAMP_NTZ ( 3 )"]
+)
+def test_rewrite_timestamp_ntz(source: str) -> None:
+    assert to_duckdb(f"CREATE TABLE t (a {source})") == "CREATE TABLE t (a TIMESTAMP)"
+
+
+def test_rewrite_primary_key_is_dropped() -> None:
+    assert (
+        to_duckdb("CREATE TABLE t (a VARCHAR, PRIMARY KEY (a))")
+        == "CREATE TABLE t (a VARCHAR)"
+    )
+    assert (
+        to_duckdb(
+            "CREATE TABLE t (a VARCHAR, b DATE, CONSTRAINT pk PRIMARY KEY (a, b))"
+        )
+        == "CREATE TABLE t (a VARCHAR, b DATE)"
+    )
+
+
+def test_rewrite_cluster_by_is_dropped() -> None:
+    assert (
+        to_duckdb("CREATE TABLE t (a VARCHAR, b DATE) CLUSTER BY (b, a)")
+        == "CREATE TABLE t (a VARCHAR, b DATE)"
+    )
+
+
+def test_text_inside_strings_and_comments_is_kept() -> None:
+    statement = "SELECT 'NUMBER(18,0), PRIMARY KEY (a)' -- TIMESTAMP_NTZ"
+    assert to_duckdb(statement) == statement
+
+
+def test_plain_statement_passes_through() -> None:
+    assert to_duckdb("  SELECT 1 AS a  ") == "SELECT 1 AS a"
+    assert to_duckdb("CREATE SCHEMA IF NOT EXISTS RAW") == (
+        "CREATE SCHEMA IF NOT EXISTS RAW"
+    )
+
+
+def test_semicolons_are_kept_when_text_holds_two_statements() -> None:
+    assert to_duckdb("SELECT 1; SELECT 2") == "SELECT 1; SELECT 2"
+
+
+def test_primary_key_is_not_enforced_after_rewrite() -> None:
+    conn = duckdb.connect()
+    statement = to_duckdb("CREATE TABLE t (a VARCHAR, n NUMBER(18,0), PRIMARY KEY (a))")
+    assert statement is not None
+    conn.execute(statement)
+    conn.execute("INSERT INTO t VALUES ('x', 9000000000000000000)")
+    conn.execute("INSERT INTO t VALUES ('x', 1)")
+    rows = conn.execute("SELECT count(*), sum(n::HUGEINT) FROM t").fetchone()
+    assert rows == (2, 9000000000000000001)
