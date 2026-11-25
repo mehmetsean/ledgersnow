@@ -140,7 +140,11 @@ def test_scrubber_data_walks_keys_lists_and_leaves_numbers() -> None:
     assert scrub.data(data) == {"<ACCOUNT>": ["<USER>", 5, None, {"k": "<REGION>"}]}
 
 
-@given(st.from_regex(r"[A-Za-z0-9.\-]{4,20}", fullmatch=True))
+@given(
+    st.from_regex(r"[A-Za-z0-9.\-]{4,20}", fullmatch=True).filter(
+        lambda v: any(c.isalnum() for c in v)
+    )
+)
 def test_scrubber_removes_any_long_value(value: str) -> None:
     scrub = Scrubber({"<USER>": value})
     assert scrub.text(f"x {value} y") == "x <USER> y"

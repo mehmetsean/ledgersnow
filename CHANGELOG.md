@@ -21,3 +21,7 @@
 - Local demo: `make demo` writes two HTML reports (one with a planted unbalanced entry) with a status label per feature.
 - README rewritten, `scripts/reproduce_readme.py` also checks the demo and proof numbers, and the docs no longer call built parts planned.
 - Fixes: bare `CREATE` and `APPLY` count as write privileges, the empty period message of the reconcile procedure, `v:a:b` is refused by the dialect rewrite, the dynamic table uses the warehouse name `LEDGER_WH`, and `reproduce_readme.py` works in `TZ_SCRATCH` when it is set.
+- Proof plan: every role switch in the security step is followed by `USE SECONDARY ROLES NONE`, and the loader role reads `CORE.journal_lines` because it has no grant on `MART`.
+- Proof run: an interrupt (Ctrl-C, SIGTERM, SIGHUP) still prints the left-behind and drop-by-hand lines, exits 130 or 2, and writes `interrupted` and `left_behind` to `results.json`. A usage error exits 1.
+- SQL text check: a statement must start with a known keyword, so stray text after a semicolon is a finding.
+- Docs: the time ratio range is gone from the README and the benchmark file, the external stage and the ops queries moved to a v0.2 section of the spec, and serverless task credits are named as outside the monitor and the bound.
