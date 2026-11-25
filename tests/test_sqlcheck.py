@@ -157,6 +157,21 @@ BAD = [
         "row access policy must have AS (args) RETURNS BOOLEAN ->",
     ),
     (
+        "GRANT SELECT ON TABLE RAW.t TO USER u",
+        "GRANT",
+        "grant form is not supported",
+    ),
+    (
+        "GRANT SELECT ON PROCEDURE p() TO ROLE r",
+        "GRANT",
+        "grant object is not supported",
+    ),
+    (
+        "REVOKE SELECT ON TABLE RAW.t FROM ROLE r",
+        "REVOKE",
+        "REVOKE is not supported",
+    ),
+    (
         "CREATE PIPE RAW.p AUTO_INGEST = FALSE",
         "CREATE PIPE",
         "pipe has no AS COPY INTO statement",

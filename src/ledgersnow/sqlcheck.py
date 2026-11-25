@@ -344,6 +344,16 @@ def _row_access(t: str) -> list[str]:
     return ["row access policy must have AS (args) RETURNS BOOLEAN ->"]
 
 
+def _grant(t: str) -> list[str]:
+    from ledgersnow.grants import GrantError, parse_grants
+
+    try:
+        parse_grants(t)
+    except GrantError as err:
+        return [str(err).split(":")[0]]
+    return []
+
+
 def _pipe(t: str) -> list[str]:
     if re.search(r"\bAS COPY INTO \S", t):
         return []
@@ -411,6 +421,8 @@ RULES: dict[str, Callable[[str], list[str]]] = {
     "CREATE PIPE": _pipe,
     "CREATE RESOURCE MONITOR": _resource_monitor,
     "CREATE ROLE": _role,
+    "GRANT": _grant,
+    "REVOKE": _grant,
     "ALTER TASK": _alter_task,
     "ALTER TABLE POLICY": _alter_table_policy,
     "CREATE PROCEDURE": _python_routine,
