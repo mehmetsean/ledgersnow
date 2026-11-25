@@ -69,10 +69,12 @@ class StepResult:
 
 
 class Scrubber:
-    def __init__(self, replacements: Mapping[str, str]) -> None:
+    def __init__(self, replacements: Mapping[str, str | Sequence[str]]) -> None:
         pairs: list[tuple[str, str]] = []
-        for label, value in replacements.items():
-            if value:
+        for label, found in replacements.items():
+            for value in [found] if isinstance(found, str) else found:
+                if not value:
+                    continue
                 pairs.append((value, label))
                 escaped = value.encode("unicode_escape").decode("ascii")
                 if escaped != value:
@@ -130,12 +132,17 @@ def render_json(data: object, scrub: Scrubber) -> str:
 
 
 def results_text(
-    steps: Sequence[StepResult], token: str, started: datetime, scrub: Scrubber
+    steps: Sequence[StepResult],
+    token: str,
+    started: datetime,
+    expected: Mapping[str, int],
+    scrub: Scrubber,
 ) -> str:
     data = {
         "notice": NOTICE,
         "token": token,
         "started_utc": started.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expected_journal_lines": dict(expected),
         "steps": [_step(s) for s in steps],
     }
     return render_json(data, scrub)

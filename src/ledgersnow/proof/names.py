@@ -2,8 +2,6 @@ import re
 import secrets
 from dataclasses import dataclass
 
-from ledgersnow.release import ReleaseError, check_name
-
 PREFIX = "LEDGERSNOW_PROOF_"
 TOKEN_RE = re.compile(r"[0-9A-F]{8}")
 DEV_DATABASE = "LEDGERSNOW_DEV"
@@ -57,7 +55,7 @@ def make_names(token: str) -> ProofNames:
         raise NamesError("token must be 8 upper case hex digits")
     base = f"{PREFIX}{token}"
     roles = tuple((dev, f"{base}_{dev.removeprefix('LEDGER_')}") for dev in DEV_ROLES)
-    names = ProofNames(
+    return ProofNames(
         token=token,
         database=base,
         clone=f"{base}_CLONE",
@@ -67,12 +65,6 @@ def make_names(token: str) -> ProofNames:
         run_role=f"{base}_RUN",
         roles=roles,
     )
-    try:
-        for name in names.every_name():
-            check_name(name, "proof name")
-    except ReleaseError as err:
-        raise NamesError(str(err)) from err
-    return names
 
 
 def mapping(names: ProofNames) -> dict[str, str]:

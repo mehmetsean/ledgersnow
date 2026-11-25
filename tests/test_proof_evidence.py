@@ -77,6 +77,15 @@ def test_scrubber_ignores_empty_values_and_handles_escapes() -> None:
     assert scrub.text("in r\\xe9gion and région") == "in <REGION> and <REGION>"
 
 
+def test_scrubber_takes_several_values_for_one_label() -> None:
+    scrub = Scrubber(
+        {"<ACCOUNT>": ["xy12345.eu-west-9", "xy12345"], "<USER>": "bob_the_tester"}
+    )
+    assert scrub.text("xy12345.eu-west-9 and xy12345 and bob_the_tester") == (
+        "<ACCOUNT> and <ACCOUNT> and <USER>"
+    )
+
+
 def test_scrubber_data_walks_keys_lists_and_leaves_numbers() -> None:
     scrub = Scrubber(LABELS)
     data = {"xy12345": ["bob_the_tester", 5, None, {"k": "eu-west-9"}]}
@@ -112,10 +121,13 @@ def one_step() -> StepResult:
 
 
 def test_results_text_hand_derived() -> None:
-    text = results_text([one_step()], "0A1B2C3D", STAMP, Scrubber(LABELS))
+    text = results_text(
+        [one_step()], "0A1B2C3D", STAMP, {"2025-01": 7}, Scrubber(LABELS)
+    )
     data: dict[str, Any] = json.loads(text)
     assert data["token"] == "0A1B2C3D"
     assert data["started_utc"] == "2026-11-25T10:15:30Z"
+    assert data["expected_journal_lines"] == {"2025-01": 7}
     assert "Synthetic data only" in data["notice"]
     assert "All rights reserved" in data["notice"]
     (step,) = data["steps"]
@@ -133,7 +145,7 @@ def test_results_text_hand_derived() -> None:
 
 
 def test_results_text_with_no_steps() -> None:
-    data = json.loads(results_text([], "0A1B2C3D", STAMP, Scrubber(LABELS)))
+    data = json.loads(results_text([], "0A1B2C3D", STAMP, {}, Scrubber(LABELS)))
     assert data["steps"] == []
 
 
