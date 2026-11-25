@@ -70,7 +70,7 @@ Names are `LEDGERSNOW_PROOF_<8 hex>` plus a suffix, for one database, two clones
 | load_parquet_batch | run role | The third month as a Parquet file |
 | change_capture | run role | `EXECUTE TASK`, the stream before and after, the row counts of `CORE`, a dynamic table refresh and its refresh mode |
 | snowpark | run role | The two handler files put on the stage, `sql/snowpark/register.sql`, a call of the procedure and the function |
-| security | run role | The roles, grants and policies, then one query under each functional role |
+| security | run role | The roles, grants and policies, then one query under each functional role. Each role switch is followed by `USE SECONDARY ROLES NONE`, so only the primary role counts for the masking and row policies. The loader role has no grant on `MART`, so it reads `CORE.journal_lines`; the analyst and viewer roles read `MART.FCT_GL_LINE` |
 | release | run role | A table read as of 10 seconds ago, a clone, a clone as of 10 seconds ago, policy references on source and clone, `DROP` and `UNDROP` |
 
 The statements come from the files in `sql/`, with the development names replaced by the run names in one pass (`names.py`). The statements that are not in those files (the monitor, the run role, the counts) are in `plan.py`.
@@ -109,7 +109,7 @@ These are expectations from the local model and from the SQL, not observed resul
 - After `EXECUTE TASK` and the wait, `core_rows` equals `core_distinct_lines`, and equals the sum of the expected counts of the months that were loaded. If the task did not run, that is a finding.
 - `has_data_before` can be false, because the root task also runs on its own schedule every minute.
 - The trial balance has equal `debit_cents` and `credit_cents`, because the synthetic data is clean.
-- Under the loader role the query sees all rows and every `created_by` is masked. Under the analyst role it sees all rows and none is masked. Under the viewer role it sees only the source types that role is mapped to, and every value is masked. The owner role is not in the map, so after the policies are attached it is expected to see no rows. See [fake-limits.md](fake-limits.md).
+- Under the loader role (queried on `CORE.journal_lines`, not on the mart) the query sees all rows and every `created_by` is masked. Under the analyst role it sees all rows and none is masked. Under the viewer role it sees only the source types that role is mapped to, and every value is masked. The owner role is not in the map, so after the policies are attached it is expected to see no rows. See [fake-limits.md](fake-limits.md).
 - `rows_10_seconds_ago` is 1 and `rows_now` is 2. After `UNDROP` the table has 2 rows again.
 
 ## Privileges

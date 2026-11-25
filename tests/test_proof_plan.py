@@ -384,12 +384,36 @@ def test_each_role_query_counts_masked_rows(steps: list[Step]) -> None:
     queries = [
         t for t in step.statements if t.startswith("SELECT COUNT(*) AS rows_seen,")
     ]
-    want = (
+    head = (
         "SELECT COUNT(*) AS rows_seen, COUNT_IF(created_by = '***MASKED***') AS "
         "masked_rows, COUNT(DISTINCT source_type) AS source_types FROM "
-        "LEDGERSNOW_PROOF_0A1B2C3D.MART.FCT_GL_LINE"
     )
-    assert queries == [want, want, want]
+    db = "LEDGERSNOW_PROOF_0A1B2C3D"
+    assert queries == [
+        head + f"{db}.CORE.journal_lines",
+        head + f"{db}.MART.FCT_GL_LINE",
+        head + f"{db}.MART.FCT_GL_LINE",
+    ]
+
+
+def test_every_role_switch_turns_secondary_roles_off(steps: list[Step]) -> None:
+    step = next(s for s in steps if s.name == "security")
+    texts = step.statements
+    uses = [i for i, t in enumerate(texts) if t.startswith("USE ROLE")]
+    assert len(uses) == 4
+    for at in uses:
+        assert texts[at + 1] == "USE SECONDARY ROLES NONE"
+    assert texts[-1] == "USE SECONDARY ROLES NONE"
+
+
+def test_the_loader_never_reads_the_mart(steps: list[Step]) -> None:
+    step = next(s for s in steps if s.name == "security")
+    texts = step.statements
+    at = texts.index(f"USE ROLE {NAMES.role('LEDGER_LOADER')}")
+    after = texts[at + 1 : at + 3]
+    assert after[0] == "USE SECONDARY ROLES NONE"
+    assert "MART" not in after[1]
+    assert "CORE.journal_lines" in after[1]
 
 
 def test_found_rows_matches_the_prefix_not_the_underscore_pattern() -> None:
@@ -423,8 +447,8 @@ def test_security_step_uses_each_functional_role_once(steps: list[Step]) -> None
         f"USE ROLE {NAMES.run_role}",
     ]
     at = step.statements.index(uses[0])
-    assert step.statements[at + 1].startswith("SELECT COUNT(*) AS rows_seen,")
-    assert step.statements[-1] == uses[-1]
+    assert step.statements[at + 2].startswith("SELECT COUNT(*) AS rows_seen,")
+    assert step.statements[-2] == uses[-1]
     attach = [t for t in step.statements if t.startswith("ALTER TABLE")]
     assert len(attach) == 2
 
