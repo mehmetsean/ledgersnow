@@ -15,6 +15,8 @@ from ledgersnow.sqlcheck import (
     main,
 )
 
+NOT_CLONE = "AT or BEFORE clause in a statement that writes and is not a clone"
+
 GOOD = {
     "stream": "CREATE OR REPLACE STREAM RAW.s ON TABLE RAW.t",
     "stream_append": "CREATE STREAM IF NOT EXISTS RAW.s2 ON TABLE RAW.t APPEND_ONLY = TRUE",
@@ -75,6 +77,16 @@ GOOD = {
     "clone_at": "CREATE DATABASE c CLONE d AT (OFFSET => -60)",
     "clone_before": "CREATE DATABASE c CLONE d BEFORE (OFFSET => -1)",
     "swap": "ALTER DATABASE a SWAP WITH b",
+    "clone_schema": "CREATE SCHEMA IF NOT EXISTS s CLONE t AT (OFFSET => -5)",
+    "clone_table": "CREATE OR REPLACE TABLE t CLONE u BEFORE (STATEMENT => 'x')",
+    "clone_max": "CREATE DATABASE c CLONE d AT (OFFSET => -86400)",
+    "monitor_over_100": (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA=2.5 TRIGGERS "
+        "ON 120 PERCENT DO NOTIFY ON 150 PERCENT DO SUSPEND"
+    ),
+    "warehouse_no_spaces": (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE=SMALL AUTO_SUSPEND=60 AUTO_RESUME=TRUE"
+    ),
     "read_at": "SELECT COUNT(*) FROM CORE.t AT (OFFSET => -60)",
     "string_with_at": "INSERT INTO t VALUES ('x AT (OFFSET => -1)')",
     "grant": "GRANT USAGE ON SCHEMA RAW TO ROLE loader",
@@ -256,12 +268,92 @@ BAD = [
     (
         "CREATE DATABASE c CLONE d AT (OFFSET => 60)",
         "CREATE DATABASE",
-        "clone time travel clause must be OFFSET => -n with n above 0",
+        "clone time travel clause must be OFFSET => -n",
     ),
     (
         "CREATE DATABASE c CLONE d AT (OFFSET => -0)",
         "CREATE DATABASE",
-        "clone time travel clause must be OFFSET => -n with n above 0",
+        "clone offset must be from 1 to 86400 seconds",
+    ),
+    (
+        "CREATE DATABASE c CLONE d AT (OFFSET => -86401)",
+        "CREATE DATABASE",
+        "clone offset must be from 1 to 86400 seconds",
+    ),
+    (
+        "CREATE DATABASE c CLONE d AT (OFFSET => -99999999)",
+        "CREATE DATABASE",
+        "clone offset must be from 1 to 86400 seconds",
+    ),
+    (
+        "CREATE OR REPLACE DATABASE c CLONE d AT (OFFSET => -60)",
+        "CREATE DATABASE",
+        "a clone with a time travel clause must not use OR REPLACE",
+    ),
+    (
+        "CREATE TABLE t AS SELECT 1 AS clone FROM u AT (OFFSET => -5)",
+        "CREATE TABLE",
+        NOT_CLONE,
+    ),
+    (
+        "CREATE VIEW v AS SELECT * FROM u AT (OFFSET => -5)",
+        "CREATE VIEW",
+        NOT_CLONE,
+    ),
+    (
+        "CREATE TABLE t AS SELECT * FROM u BEFORE (STATEMENT => 'x')",
+        "CREATE TABLE",
+        NOT_CLONE,
+    ),
+    (
+        "INSERT INTO t SELECT * FROM u AT(OFFSET=>-5)",
+        "INSERT",
+        NOT_CLONE,
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE = BOGUS AUTO_SUSPEND = 60 AUTO_RESUME = TRUE",
+        "CREATE WAREHOUSE",
+        "unknown WAREHOUSE_SIZE BOGUS",
+    ),
+    (
+        "CREATE WAREHOUSE wh WITH WAREHOUSE_SIZE=XSMALL AUTO_SUSPEND=0 AUTO_RESUME=TRUE",
+        "CREATE WAREHOUSE",
+        "AUTO_SUSPEND must be a positive number of seconds (0 and NULL never suspend)",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 1e3 TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "CREDIT_QUOTA must be a plain number such as 10 or 2.5",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA=0 TRIGGERS ON 50 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "CREDIT_QUOTA must be above 0",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 TRIGGERS ON 50 PERCENT DO NOTIFY, ON 90 PERCENT DO SUSPEND",
+        "CREATE RESOURCE MONITOR",
+        "triggers are not separated by commas",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 TRIGGERS ON 0 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "trigger percent must be a number above 0, got 0",
+    ),
+    (
+        "CREATE RESOURCE MONITOR rm WITH CREDIT_QUOTA = 5 TRIGGERS ON 1e2 PERCENT DO NOTIFY",
+        "CREATE RESOURCE MONITOR",
+        "trigger percent must be a number above 0, got 1E2",
+    ),
+    (
+        "CREATE TASK t SCHEDULE='1 MINUTE' AFTER r AS SELECT 1",
+        "CREATE TASK",
+        "task has SCHEDULE and AFTER (only the root task has a schedule)",
+    ),
+    (
+        "CREATE DYNAMIC TABLE d TARGET_LAG='30 seconds' WAREHOUSE=w AS SELECT 1",
+        "CREATE DYNAMIC TABLE",
+        "TARGET_LAG is below 60 seconds",
     ),
     (
         "CREATE DATABASE c AT (OFFSET => -60)",

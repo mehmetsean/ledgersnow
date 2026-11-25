@@ -7,7 +7,7 @@ No prices appear in this repo. Everything is in credits and in settings. Nothing
 | File | Setting | Why | Check |
 | --- | --- | --- | --- |
 | `warehouse.sql` | `WAREHOUSE_SIZE = XSMALL` | The smallest size in the table of [warehouses-overview](https://docs.snowflake.com/en/user-guide/warehouses-overview) (1 credit per hour on Gen1) | `tests/test_ops_sql.py` |
-| `warehouse.sql` | `AUTO_SUSPEND = 60` | Seconds of inactivity before the warehouse suspends. The documentation says 0 or NULL means it never suspends, and that the check runs about every 30 seconds, so 60 is not a precise timer ([create-warehouse](https://docs.snowflake.com/en/sql-reference/sql/create-warehouse)) | `sqlcheck` refuses 0, NULL and a missing value |
+| `warehouse.sql` | `AUTO_SUSPEND = 60` | Seconds of inactivity before the warehouse suspends. The documentation says 0 or NULL means it never suspends, and that a background process checks about every 30 seconds, so 60 is not a precise timer ([create-warehouse](https://docs.snowflake.com/en/sql-reference/sql/create-warehouse), read 2026-11-25) | `sqlcheck` refuses 0, NULL, a missing value and a size that is not in `credits.toml` |
 | `warehouse.sql` | `AUTO_RESUME = TRUE` | A suspended warehouse starts again when a query needs it | `sqlcheck` refuses any other value |
 | `warehouse.sql` | `INITIALLY_SUSPENDED = TRUE` | The warehouse is created in the suspended state ([create-warehouse](https://docs.snowflake.com/en/sql-reference/sql/create-warehouse)) | `tests/test_ops_sql.py` |
 | `resource_monitor.sql` | `CREDIT_QUOTA = 10`, `FREQUENCY = MONTHLY`, `START_TIMESTAMP = IMMEDIATELY` | A small quota chosen for a demo. The documentation requires a start time when a frequency is set ([create-resource-monitor](https://docs.snowflake.com/en/sql-reference/sql/create-resource-monitor)) | `tests/test_ops_sql.py`, `sqlcheck` |
@@ -19,7 +19,7 @@ The documentation says `CREATE RESOURCE MONITOR` can only be run by account admi
 
 ## Clustering key: a size note, no speed claim
 
-The documentation describes clustering as useful for tables with a large number of micro-partitions, typically multiple terabytes, and says Automatic Clustering consumes credits ([tables-clustering-keys](https://docs.snowflake.com/en/user-guide/tables-clustering-keys), [tables-auto-reclustering](https://docs.snowflake.com/en/user-guide/tables-auto-reclustering)). The largest synthetic set used by the benchmark has 30748 rows in `RAW` ([benchmark.md](benchmark.md)), far below multiple terabytes, so `clustering.sql` is optional and no migration applies it. This repo makes no claim that the key makes a query faster or cheaper. `dialect.py` removes `CLUSTER BY` when it translates a table definition for DuckDB.
+The documentation describes clustering as useful for tables with a large number of micro-partitions, typically multiple terabytes, and says Automatic Clustering consumes credits ([tables-clustering-keys](https://docs.snowflake.com/en/user-guide/tables-clustering-keys), [tables-auto-reclustering](https://docs.snowflake.com/en/user-guide/tables-auto-reclustering)). The synthetic sets used by the benchmark ([benchmark.md](benchmark.md)) are far below multiple terabytes, so `clustering.sql` is optional and no migration applies it. This repo makes no claim that the key makes a query faster or cheaper. `dialect.py` removes `CLUSTER BY` when it translates a table definition for DuckDB.
 
 ## Credit rates
 
@@ -37,7 +37,7 @@ Local runs report no credits. The helper is planned to be used by the proof scri
 
 ## Safe releases
 
-`release_statements` and `swap_statements` in `src/ledgersnow/release.py` build the text of a release: clone the database (optionally as it was a number of seconds ago), read the policy references of `CORE.JOURNAL_LINES` on the clone, and swap two databases ([create-clone](https://docs.snowflake.com/en/sql-reference/sql/create-clone), [alter-database](https://docs.snowflake.com/en/sql-reference/sql/alter-database)). The documentation read for this page says a cloned table is mapped to the same policies as its source, so the policy read is a way to look at that on a real account. It was not run. The functions return text and connect to nothing. Rules and limits are in [fake-limits.md](fake-limits.md) and [ADR 0009](adr/0009-cost-and-safe-releases.md).
+`release_statements` and `swap_statements` in `src/ledgersnow/release.py` build the text of a release: clone the database (optionally as it was a number of seconds ago), read the policy references of `CORE.JOURNAL_LINES` on the clone, and swap two databases ([create-clone](https://docs.snowflake.com/en/sql-reference/sql/create-clone), [alter-database](https://docs.snowflake.com/en/sql-reference/sql/alter-database)). The documentation says that cloning a schema or a database clones the policies in it and that a cloned table maps to the same policies as its source ([object-clone](https://docs.snowflake.com/en/user-guide/object-clone), read 2026-11-25), so the policy read is a way to look at that on a real account. It was not run. The functions return text and connect to nothing. Rules and limits are in [fake-limits.md](fake-limits.md) and [ADR 0009](adr/0009-cost-and-safe-releases.md).
 
 ## Limits
 

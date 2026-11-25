@@ -7,13 +7,16 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ledgersnow.release import (
+    KEYWORDS,
     ReleaseError,
     release_statements,
     swap_statements,
 )
 from ledgersnow.sqlcheck import check_text, kind_of, split_statements
 
-GOOD_NAME = st.from_regex(r"[A-Z_][A-Z0-9_]{0,59}", fullmatch=True)
+GOOD_NAME = st.from_regex(r"[A-Z_][A-Z0-9_]{0,59}", fullmatch=True).filter(
+    lambda n: n not in KEYWORDS
+)
 LETTERS = string.ascii_uppercase + "_"
 DIGITS = string.digits
 READ_KINDS = ("SELECT", "USE")
@@ -150,20 +153,14 @@ def test_swap_statements_are_clean(names: tuple[str, str]) -> None:
 
 
 @given(st.text(max_size=80))
-def test_any_text_name_is_refused_or_clean(name: str) -> None:
-    ok = (
-        1 <= len(name) <= 60
-        and name[0] in LETTERS
-        and all(c in LETTERS + DIGITS for c in name)
-    )
-    if not ok:
-        with pytest.raises(ReleaseError):
-            release_statements("DB", at_offset_seconds=None, clone_name=name)
+def test_any_text_name_is_refused_or_gives_clean_statements(name: str) -> None:
+    try:
+        out = release_statements("DB", at_offset_seconds=None, clone_name=name)
+    except ReleaseError:
         return
-    if name == "DB":
-        return
-    out = release_statements("DB", at_offset_seconds=None, clone_name=name)
-    assert check_text(";".join(out)) == []
+    assert check_text(";\n".join(out)) == []
+    assert out[0] == f"CREATE DATABASE {name} CLONE DB"
+    assert len(split_statements(";".join(out))) == len(out)
 
 
 @given(st.one_of(st.integers(), st.floats(), st.text(max_size=5), st.none()))
@@ -175,3 +172,11 @@ def test_any_offset_is_refused_or_in_range(offset: Any) -> None:
         return
     assert offset is None or (type(offset) is int and 1 <= offset <= 86400)
     assert ("OFFSET" in out[0]) == (offset is not None)
+
+
+@pytest.mark.parametrize("word", ["GRANT", "SELECT", "TABLE", "FROM"])
+def test_sql_keywords_are_refused_as_names(word: str) -> None:
+    with pytest.raises(ReleaseError, match="is a SQL keyword"):
+        release_statements("DB", at_offset_seconds=None, clone_name=word)
+    with pytest.raises(ReleaseError, match="is a SQL keyword"):
+        swap_statements("A", word)

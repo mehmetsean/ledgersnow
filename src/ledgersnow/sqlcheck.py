@@ -10,6 +10,9 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from ledgersnow.credits import load_rates
+from ledgersnow.release import MAX_OFFSET_SECONDS
+
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 MAX_FILE_BYTES = 1_000_000
@@ -118,6 +121,9 @@ def split_statements(text: str) -> list[str]:
     return out
 
 
+EQUALS = re.compile(r"(?<![<>!=:])=(?![>=])")
+
+
 def normalize(statement: str) -> str:
     statements, _ = scan(statement)
     parts = []
@@ -125,7 +131,8 @@ def normalize(statement: str) -> str:
         for kind, text in segs:
             parts.append(" " if kind == "comment" else text)
         parts.append(" ")
-    return " ".join("".join(parts).upper().split())
+    text = " ".join("".join(parts).upper().split())
+    return " ".join(EQUALS.sub(" = ", text).split())
 
 
 NAME = r'(?:"[^"]+"|[A-Z0-9_$]+)(?:\.(?:"[^"]+"|[A-Z0-9_$]+)){0,2}'
@@ -363,15 +370,21 @@ def _pipe(t: str) -> list[str]:
 
 def _resource_monitor(t: str) -> list[str]:
     out = []
-    quota = re.search(r"\bCREDIT_QUOTA = (\d+(?:\.\d+)?)\b", t)
+    quota = re.search(r"\bCREDIT_QUOTA = (\S+)", t)
     if quota is None:
         out.append("resource monitor has no CREDIT_QUOTA")
+    elif re.fullmatch(r"\d+(?:\.\d+)?", quota.group(1)) is None:
+        out.append("CREDIT_QUOTA must be a plain number such as 10 or 2.5")
     elif float(quota.group(1)) <= 0:
         out.append("CREDIT_QUOTA must be above 0")
-    actions = re.findall(r"\bDO (\w+)", t)
-    if re.search(r"\bTRIGGERS ON \d+ PERCENT DO \w", t) is None:
+    if re.search(r"\bTRIGGERS ON \S+ PERCENT DO \w", t) is None:
         out.append("resource monitor has no trigger (ON n PERCENT DO action)")
-    for action in actions:
+    if re.search(r"\bDO \w+ ?,", t):
+        out.append("triggers are not separated by commas")
+    for percent in re.findall(r"\bON (\S+) PERCENT DO", t):
+        if re.fullmatch(r"\d+(?:\.\d+)?", percent) is None or float(percent) <= 0:
+            out.append(f"trigger percent must be a number above 0, got {percent[:20]}")
+    for action in re.findall(r"\bDO (\w+)", t):
         if action not in ACTIONS:
             out.append(
                 f"trigger action {action} is not NOTIFY, SUSPEND or SUSPEND_IMMEDIATE"
@@ -396,8 +409,11 @@ def _settings(t: str) -> list[str]:
 
 def _create_warehouse(t: str) -> list[str]:
     out = _settings(t)
-    if re.search(r"\bWAREHOUSE_SIZE = [A-Z0-9]+\b", t) is None:
+    size = re.search(r"\bWAREHOUSE_SIZE = (\S+)", t)
+    if size is None:
         out.append("warehouse has no WAREHOUSE_SIZE")
+    elif size.group(1) not in load_rates()[0]:
+        out.append(f"unknown WAREHOUSE_SIZE {size.group(1)[:30]}")
     if re.search(r"\bAUTO_SUSPEND = ", t) is None:
         out.append("warehouse has no AUTO_SUSPEND")
     if re.search(r"\bAUTO_RESUME = ", t) is None:
@@ -417,9 +433,15 @@ def _alter_warehouse(t: str) -> list[str]:
 def _create_database(t: str) -> list[str]:
     if re.search(r"\b(AT|BEFORE) ?\(", t) is None:
         return []
-    if re.search(r"\b(AT|BEFORE) \( ?OFFSET => -[1-9]\d* ?\)", t) is None:
-        return ["clone time travel clause must be OFFSET => -n with n above 0"]
-    return []
+    out = []
+    if t.startswith("CREATE OR REPLACE "):
+        out.append("a clone with a time travel clause must not use OR REPLACE")
+    found = re.search(r"\b(AT|BEFORE) \( ?OFFSET => -(\d+) ?\)", t)
+    if found is None:
+        out.append("clone time travel clause must be OFFSET => -n")
+    elif not 1 <= int(found.group(2)) <= MAX_OFFSET_SECONDS:
+        out.append(f"clone offset must be from 1 to {MAX_OFFSET_SECONDS} seconds")
+    return out
 
 
 def _alter_database(t: str) -> list[str]:
@@ -501,6 +523,10 @@ def kind_of(statement: str) -> str:
     return kind
 
 
+CLONE_HEAD = (
+    r"CREATE (?:OR REPLACE )?(?:(?:TRANSIENT|TEMPORARY) )?"
+    rf"(?:{OBJECTS}) (?:IF NOT EXISTS )?{NAME} CLONE {NAME}\b"
+)
 TRAVEL_RE = re.compile(r"\b(AT|BEFORE) ?\( ?(OFFSET|TIMESTAMP|STATEMENT|STREAM) ?=>")
 WRITE_KINDS = ("INSERT", "UPDATE", "DELETE", "MERGE", "COPY", "TRUNCATE")
 
@@ -511,10 +537,8 @@ def _time_travel(statement: str, kind: str) -> list[str]:
     code = " ".join(code.upper().split())
     if TRAVEL_RE.search(code) is None:
         return []
-    writes = kind in WRITE_KINDS or (
-        kind.startswith("CREATE") and " CLONE " not in code
-    )
-    if writes:
+    is_clone = re.match(CLONE_HEAD, code) is not None
+    if kind in WRITE_KINDS or (kind.startswith("CREATE") and not is_clone):
         return ["AT or BEFORE clause in a statement that writes and is not a clone"]
     return []
 

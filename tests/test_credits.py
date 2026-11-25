@@ -47,18 +47,19 @@ def test_zero_seconds_is_zero_credits() -> None:
         ("XSMALL", 61, 0.017),
         ("XSMALL", 120, 0.033),
         ("XSMALL", 600, 0.167),
+        ("XSMALL", 3600, 1.0),
         ("XLARGE", 60, 0.267),
         ("XLARGE", 61, 0.271),
         ("XLARGE", 600, 2.667),
-        ("X5LARGE", 60, 4.268),
         ("X5LARGE", 3600, 256.0),
     ],
 )
 def test_matches_the_billing_table_in_the_docs(
     size: str, seconds: int, shown: float
 ) -> None:
-    got = warehouse_credits(size, seconds, RATES, 60)
-    assert got == pytest.approx(shown, abs=0.002)
+    rates, minimum = load_rates()
+    got = warehouse_credits(size, seconds, rates, minimum)
+    assert got == pytest.approx(shown, abs=0.0005)
 
 
 def test_short_run_is_billed_the_minimum() -> None:

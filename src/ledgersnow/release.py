@@ -1,7 +1,10 @@
 import re
 
+from sqlglot.dialects.snowflake import Snowflake
+
 NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]{0,59}")
 MAX_OFFSET_SECONDS = 86400
+KEYWORDS = frozenset(Snowflake.Tokenizer.KEYWORDS)
 TABLE = "CORE.JOURNAL_LINES"
 
 
@@ -18,6 +21,8 @@ def check_name(value: object, label: str) -> str:
         raise ReleaseError(
             f"{label} must match [A-Z_][A-Z0-9_]{{0,59}}, got {_show(value)}"
         )
+    if value in KEYWORDS:
+        raise ReleaseError(f"{label} is a SQL keyword: {value}")
     return value
 
 

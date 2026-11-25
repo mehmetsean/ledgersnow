@@ -26,7 +26,7 @@ Built: items 1, 3, 4, 5, 6, 7 and 8, and item 2 except the external stage, the s
 5. Snowpark Python: one stored procedure and one scalar function, with unit tests.
 6. Semi-structured data: a seeded JSON copy of one table in a `VARIANT` column, read with `PARSE_JSON` and `LATERAL FLATTEN`.
 7. Security as code: a role hierarchy with least privilege, one masking policy, one row access policy with a mapping table.
-8. Cost and safe releases: a resource monitor, warehouse settings, a clustering key with an honest size note, a release script using zero-copy clone and Time Travel.
+8. Cost and safe releases: a resource monitor, warehouse settings, a clustering key with an honest size note, release functions that build zero-copy clone and Time Travel.
 9. Operations SQL under `sql/ops/`: queries on `QUERY_HISTORY`, `WAREHOUSE_METERING_HISTORY`, `TASK_HISTORY`, `COPY_HISTORY` and `DYNAMIC_TABLE_REFRESH_HISTORY`, plus `SUSPEND_TASK_AFTER_NUM_FAILURES` on the root task and a finalizer task. Written, linted, not run yet.
 10. A real-platform proof script that the repo owner runs by hand, and a README that separates what ran locally from what did not.
 
@@ -123,7 +123,7 @@ Pinned in pyproject (read from PyPI on 2026-11-25): duckdb 2.0.1, MIT; sqlglot 3
 | Masking and row access policies | Policy bodies ran on DuckDB as macros with a settable session role (built). Attaching and enforcement not run | Body logic tests; ALTER statements checked as text |
 | Roles and grants | Not run | A grant model built from the SQL files is checked for least privilege rules |
 | Resource monitor, warehouse settings | Not run | Text checks; "written, linted, not run yet" |
-| Zero-copy clone, Time Travel (`AT`, `BEFORE`), UNDROP | Not run (DuckDB has neither) | The release script builds its statements through one tested function; text checks only. `UNDROP` is not built |
+| Zero-copy clone, Time Travel (`AT`, `BEFORE`), UNDROP | Not run (DuckDB has neither) | The release functions build their statements through one tested function; text checks only. `UNDROP` is not built |
 | Clustering keys | Key removed in translation | Text check; no performance claim |
 | Snowpark stored procedure and UDF code | Ran only in Snowpark local testing mode with the DataFrame API (built); never registered or called on Snowflake | Registration SQL checked as text. Local testing mode lacks, per the docs read today: raw SQL strings, UDTFs and UDAFs, vectorized UDFs, built-in table functions, table stored procedures, file formats other than JSON and CSV, async operations |
 | Anything on a real warehouse (credits, latency, refresh timing) | Not run | Planned proof script, run by hand by the repo owner |
@@ -202,7 +202,7 @@ The README says which checks ran locally. One workflow runs the same targets as 
 3. (Built.) Change capture: stream model, dedup rule, task graph, MERGE into `CORE`, the dynamic table, the small star schema, and the benchmark. A walking skeleton runs end to end at this step.
 4. (Built.) Snowpark and semi-structured data: one stored procedure and one function with local testing mode tests, and the seeded JSON copy with `VARIANT`, `PARSE_JSON` and `LATERAL FLATTEN`.
 5. (Built.) Security as code: roles, grants, one masking policy, one row access policy, tests.
-6. Cost and safe releases: resource monitor, warehouse settings, clustering note, the release script with clone and Time Travel (planned to also `PUT` the two Snowpark handler files to `RAW.ledger_stage`, which `sql/snowpark/register.sql` needs), and the ops SQL under `sql/ops/`.
+6. Cost and safe releases: resource monitor, warehouse settings, clustering note, the release functions with clone and Time Travel (planned to also `PUT` the two Snowpark handler files to `RAW.ledger_stage`, which `sql/snowpark/register.sql` needs), and the ops SQL under `sql/ops/`.
 7. The real-platform proof script with its dry-run tests (planned to `PUT` the handler files before it runs the register SQL).
 8. The demo report, the README and the docs.
 
