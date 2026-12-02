@@ -450,7 +450,7 @@ def test_full_run_writes_scrubbed_evidence(
     assert "<DATA_DIR>" in text and "<PACKAGE_DIR>" in text
     usage = json.loads((folder / "warehouse_usage.json").read_text("utf-8"))
     assert usage["account_usage_rows"] == 0
-    assert usage["upper_bound_credits"] >= 0
+    assert usage["estimated_credits"] >= 0
 
 
 def test_a_failed_step_is_recorded_and_the_run_goes_on(
@@ -1016,18 +1016,32 @@ def test_read_usage_hand_derived() -> None:
     ]
     out = read_usage(FakeRunner(), NAMES, results, NO_SCRUB)
     assert out["run_seconds"] == 150.0
-    assert out["upper_bound_credits"] == 0.0417
-    note = str(out["upper_bound_note"])
+    assert out["estimated_credits"] == 0.0417
+    note = str(out["estimate_note"])
     assert "Serverless task credits" in note
-    assert "outside the monitor and outside this bound" in note
+    assert "outside the monitor and outside this estimate" in note
+    assert "not an upper bound" in note
+    assert "each time the warehouse starts" in note
     short = read_usage(
         FakeRunner(),
         NAMES,
         [StepResult("a", "R", "ok", elapsed_seconds=10.0)],
         NO_SCRUB,
     )
-    assert short["upper_bound_credits"] == 0.0167
-    assert read_usage(FakeRunner(), NAMES, [], NO_SCRUB)["upper_bound_credits"] == 0.0
+    assert short["estimated_credits"] == 0.0167
+    assert read_usage(FakeRunner(), NAMES, [], NO_SCRUB)["estimated_credits"] == 0.0
+
+
+def test_read_usage_is_an_estimate_below_two_starts() -> None:
+    results = [
+        StepResult("a", "R", "ok", elapsed_seconds=10.0),
+        StepResult("b", "R", "ok", elapsed_seconds=10.0),
+    ]
+    out = read_usage(FakeRunner(), NAMES, results, NO_SCRUB)
+    assert "upper_bound_credits" not in out
+    two_starts = 2 * round(60 / 3600, 4)
+    assert out["estimated_credits"] == 0.0167
+    assert out["estimated_credits"] < two_starts
 
 
 def test_read_usage_with_rows_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1054,8 +1068,8 @@ def test_read_usage_with_rows_and_errors(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(run, "load_rates", broken)
     missing = read_usage(FakeRunner(), NAMES, [], NO_SCRUB)
-    assert missing["upper_bound_credits"] is None
-    assert missing["upper_bound_note"] == "not computed: no rates"
+    assert missing["estimated_credits"] is None
+    assert missing["estimate_note"] == "not computed: no rates"
 
 
 class FakeCursor:

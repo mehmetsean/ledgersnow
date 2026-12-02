@@ -174,4 +174,4 @@ def test_the_doc_says_serverless_task_credits_are_not_counted() -> None:
         flat.count("serverless task credits") + flat.count("Serverless task credits")
         >= 2
     )
-    assert "outside the resource monitor and outside this bound" in flat
+    assert "outside the resource monitor and outside this estimate" in flat
