@@ -266,17 +266,20 @@ def read_usage(
     out: dict[str, object] = {"notice": NOTICE, "run_seconds": round(seconds, 1)}
     try:
         rates, minimum = load_rates()
-        upper = warehouse_credits(SIZE, int(seconds), rates, minimum)
-        out["upper_bound_credits"] = round(upper, 4)
-        out["upper_bound_note"] = (
-            f"{SIZE} running for the whole wall time of the run, from credits.toml. "
-            "This is a bound computed here, not billing data. Serverless task "
-            "credits (tasks with no warehouse) are outside the monitor and "
-            "outside this bound."
+        guess = warehouse_credits(SIZE, int(seconds), rates, minimum)
+        out["estimated_credits"] = round(guess, 4)
+        out["estimate_note"] = (
+            f"An estimate, not an upper bound and not billing data: {SIZE} "
+            "running for the summed step time of the run, with the 60 second "
+            "minimum applied once, from credits.toml. It leaves out the time "
+            "between steps and the auto-suspend wait. Snowflake bills the minimum "
+            "each time the warehouse starts, so the billed credits can be higher. "
+            "Serverless task credits (tasks with no warehouse) are outside the "
+            "monitor and outside this estimate."
         )
     except CreditsError as err:
-        out["upper_bound_credits"] = None
-        out["upper_bound_note"] = f"not computed: {clean(err, scrub)}"
+        out["estimated_credits"] = None
+        out["estimate_note"] = f"not computed: {clean(err, scrub)}"
     try:
         use_role(runner, ACCOUNT_ROLE, [])
         rows = runner.run(usage_statement(names))

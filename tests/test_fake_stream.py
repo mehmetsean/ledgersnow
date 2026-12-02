@@ -1,7 +1,11 @@
+import re
+
 import duckdb
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from ledgersnow.fake_stream import Change, FakeStream, StreamError
+from ledgersnow.fake_stream import Change, FakeStream, StreamError, state_table
 
 
 @pytest.fixture()
@@ -157,3 +161,37 @@ def test_odd_column_names_are_quoted() -> None:
     assert FakeStream("RAW.q", True).read(conn) == [Change("INSERT", False, ("a", 1))]
     stream = FakeStream("RAW.q", False, key=["select"])
     assert stream.read(conn) == [Change("INSERT", False, ("a", 1))]
+
+
+WORDS = st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,8}", fullmatch=True)
+
+
+@given(WORDS, WORDS, WORDS, WORDS, st.booleans(), st.booleans())
+def test_state_names_differ_for_different_sources(
+    a: str, b: str, c: str, d: str, first: bool, second: bool
+) -> None:
+    left = (a.lower(), b.lower(), first)
+    right = (c.lower(), d.lower(), second)
+    same = state_table(f"{a}.{b}", first) == state_table(f"{c}.{d}", second)
+    assert same == (left == right)
+
+
+def test_streams_on_a_b_c_and_a_b_c_keep_their_own_state() -> None:
+    connection = duckdb.connect()
+    for schema, table in [("A_B", "C"), ("A", "B_C")]:
+        connection.execute(f"CREATE SCHEMA {schema}")
+        connection.execute(f"CREATE TABLE {schema}.{table} (k VARCHAR, v INTEGER)")
+    one = FakeStream("A_B.C", True)
+    two = FakeStream("A.B_C", True)
+    connection.execute("INSERT INTO A_B.C VALUES ('a', 1), ('b', 2)")
+    connection.execute("INSERT INTO A.B_C VALUES ('c', 3)")
+    assert one.consume(connection) == 2
+    assert two.read(connection) == [Change("INSERT", False, ("c", 3))]
+
+
+@pytest.mark.parametrize("bad", ["a.b.c", "a", "a.", ".b", "a.b c"])
+def test_state_table_refuses_a_bad_source(bad: str) -> None:
+    with pytest.raises(
+        StreamError, match=re.escape(f"source must be schema.table, got {bad!r}")
+    ):
+        state_table(bad, True)

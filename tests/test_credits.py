@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -77,22 +78,54 @@ def test_bad_inputs_are_refused() -> None:
             warehouse_credits("XSMALL", bad, RATES, 60)  # type: ignore[arg-type]
 
 
-def test_bad_files_are_refused(tmp_path: Path) -> None:
-    cases = {
-        "missing.toml": None,
-        "broken.toml": "[credits_per_hour",
-        "norates.toml": "[source]\nmin_billed_seconds = 60\n",
-        "nosource.toml": "[credits_per_hour]\nXSMALL = 1\n",
-        "zero.toml": "[source]\nmin_billed_seconds = 60\n[credits_per_hour]\nXSMALL = 0\n",
-        "float.toml": "[source]\nmin_billed_seconds = 60\n[credits_per_hour]\nXSMALL = 1.5\n",
-        "nomin.toml": "[source]\n[credits_per_hour]\nXSMALL = 1\n",
-    }
-    for name, text in cases.items():
-        path = tmp_path / name
-        if text is not None:
-            path.write_text(text, encoding="utf-8")
-        with pytest.raises(CreditsError):
-            load_rates(path)
+@pytest.mark.parametrize(
+    ("name", "text", "message"),
+    [
+        ("missing.toml", None, "cannot read missing.toml: No such file or directory"),
+        (
+            "broken.toml",
+            "[credits_per_hour",
+            "broken.toml is not valid TOML: Expected ']' at the end of a table "
+            "declaration (at end of document)",
+        ),
+        ("latin.toml", b"\xff", "latin.toml is not valid UTF-8"),
+        (
+            "norates.toml",
+            "[source]\nmin_billed_seconds = 60\n",
+            "credits.toml has no credits_per_hour table",
+        ),
+        (
+            "nosource.toml",
+            "[credits_per_hour]\nXSMALL = 1\n",
+            "credits.toml has no source table",
+        ),
+        (
+            "zero.toml",
+            "[source]\nmin_billed_seconds = 60\n[credits_per_hour]\nXSMALL = 0\n",
+            "rate XSMALL must be a positive whole number",
+        ),
+        (
+            "float.toml",
+            "[source]\nmin_billed_seconds = 60\n[credits_per_hour]\nXSMALL = 1.5\n",
+            "rate XSMALL must be a positive whole number",
+        ),
+        (
+            "nomin.toml",
+            "[source]\n[credits_per_hour]\nXSMALL = 1\n",
+            "min_billed_seconds must be a positive whole number",
+        ),
+    ],
+)
+def test_bad_files_are_refused(
+    tmp_path: Path, name: str, text: str | bytes | None, message: str
+) -> None:
+    path = tmp_path / name
+    if isinstance(text, str):
+        path.write_text(text, encoding="utf-8")
+    elif isinstance(text, bytes):
+        path.write_bytes(text)
+    with pytest.raises(CreditsError, match=re.escape(message) + "$"):
+        load_rates(path)
 
 
 @given(st.integers(60, 10**7), st.integers(0, 10**6))

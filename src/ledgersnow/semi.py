@@ -1,4 +1,5 @@
 import csv
+import io
 import json
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +9,7 @@ from duckdb import DuckDBPyConnection as Connection
 
 from ledgersnow.dialect import to_duckdb
 from ledgersnow.fake_copy import _utc
+from ledgersnow.plainfile import read_plain
 from ledgersnow.schema import columns
 from ledgersnow.warehouse import SQL_DIR
 
@@ -34,9 +36,16 @@ def _no_constant(name: str) -> object:
 def accounts_json(source: Path) -> str:
     names = columns(TABLE)
     try:
-        with source.open(encoding="utf-8", newline="") as handle:
-            rows = list(csv.reader(handle))
-    except (OSError, UnicodeDecodeError, csv.Error) as err:
+        data = read_plain(source, MAX_BYTES)
+    except OSError as err:
+        raise SemiError(f"cannot read accounts CSV: {err.strerror}") from err
+    if data is None:
+        raise SemiError("accounts CSV is not a regular file")
+    if len(data) > MAX_BYTES:
+        raise SemiError(f"accounts CSV is larger than {MAX_BYTES} bytes")
+    try:
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8"), newline="")))
+    except (UnicodeDecodeError, csv.Error) as err:
         raise SemiError("accounts CSV cannot be read as UTF-8 CSV") from err
     if not rows or rows[0] != names:
         raise SemiError("accounts CSV header does not match chart_of_accounts")

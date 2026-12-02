@@ -1,11 +1,11 @@
 import re
-import stat
 from collections.abc import Sequence
 from pathlib import Path
 
 import duckdb
 from duckdb import DuckDBPyConnection as Connection
 
+from ledgersnow.plainfile import read_plain
 from ledgersnow.sqlcheck import kind_of, scan
 
 MAX_BYTES = 1_000_000
@@ -55,11 +55,9 @@ def _macro(statement: str) -> tuple[str, str]:
 
 def install_macros(conn: Connection, policy_sql: Path) -> list[str]:
     try:
-        info = policy_sql.lstat()
-        if not stat.S_ISREG(info.st_mode):
+        data = read_plain(policy_sql, MAX_BYTES)
+        if data is None:
             raise PolicyError("policy file is not a regular file")
-        with policy_sql.open("rb") as handle:
-            data = handle.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise PolicyError(f"policy file is larger than {MAX_BYTES} bytes")
         text = data.decode("utf-8")

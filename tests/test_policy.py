@@ -377,6 +377,17 @@ def test_install_refuses_a_folder(
         install_macros(conn, tmp_path)
 
 
+def test_install_refuses_a_link(
+    conn: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    real = write(tmp_path, "-- x\n")
+    (tmp_path / "link.sql").symlink_to(real)
+    with pytest.raises(
+        PolicyError, match=re.escape("policy file is not a regular file")
+    ):
+        install_macros(conn, tmp_path / "link.sql")
+
+
 def test_install_refuses_a_big_file(
     conn: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:

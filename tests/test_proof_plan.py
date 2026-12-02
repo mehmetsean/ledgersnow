@@ -1,5 +1,7 @@
 import csv
+import errno
 import importlib.util
+import os
 import re
 import shutil
 from pathlib import Path
@@ -158,6 +160,46 @@ def test_prepare_data_needs_the_expected_number_of_periods(
     )
     with pytest.raises(PlanError, match="expected 3 periods, found 2"):
         prepare_data(tmp_path, parquet=False)
+
+
+@pytest.mark.parametrize(
+    "name", ["chart_of_accounts.csv", "journal_lines_2025-03.parquet"]
+)
+def test_prepare_data_replaces_a_link_at_an_upload_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+
+    def planted(src: Path, out: Path) -> list[Path]:
+        files = real(src, out)
+        (out / name).symlink_to(victim)
+        return files
+
+    monkeypatch.setattr(plan, "split_journal_lines", planted)
+    prepare_data(tmp_path / "work", parquet=True)
+    assert victim.read_text(encoding="utf-8") == "keep"
+    target = tmp_path / "work" / "upload" / name
+    assert not target.is_symlink() and target.stat().st_size > 0
+
+
+@pytest.mark.parametrize(
+    "name", ["chart_of_accounts.csv", "journal_lines_2025-03.parquet"]
+)
+def test_prepare_data_refuses_a_folder_at_an_upload_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    def planted(src: Path, out: Path) -> list[Path]:
+        files = real(src, out)
+        (out / name).mkdir()
+        return files
+
+    monkeypatch.setattr(plan, "split_journal_lines", planted)
+    with pytest.raises(
+        PlanError,
+        match=re.escape(f"cannot write {name}: {os.strerror(errno.EISDIR)}"),
+    ):
+        prepare_data(tmp_path / "work", parquet=True)
 
 
 @pytest.mark.parametrize("bad", ["a'b", "a\\b", "a\nb", "", "a\x00b"])

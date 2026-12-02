@@ -1,6 +1,5 @@
 import logging
 import re
-import stat
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -11,6 +10,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from ledgersnow.credits import canonical_size, load_rates
+from ledgersnow.plainfile import read_plain
 from ledgersnow.release import MAX_OFFSET_SECONDS
 
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
@@ -650,17 +650,15 @@ def check_text(text: str, file: str = "<text>") -> list[Finding]:
 def check_file(path: Path) -> list[Finding]:
     name = str(path)
     try:
-        info = path.lstat()
+        data = read_plain(path, MAX_FILE_BYTES)
     except OSError as err:
         return [Finding(name, 0, "FILE", f"cannot read file: {err.strerror}")]
-    if not stat.S_ISREG(info.st_mode):
+    if data is None:
         return [Finding(name, 0, "FILE", "not a regular file")]
-    if info.st_size > MAX_FILE_BYTES:
+    if len(data) > MAX_FILE_BYTES:
         return [Finding(name, 0, "FILE", f"file is larger than {MAX_FILE_BYTES} bytes")]
     try:
-        text = path.read_bytes().decode("utf-8")
-    except OSError as err:
-        return [Finding(name, 0, "FILE", f"cannot read file: {err.strerror}")]
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return [Finding(name, 0, "FILE", "file is not valid UTF-8")]
     return check_text(text, name)

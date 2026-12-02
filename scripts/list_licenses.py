@@ -14,6 +14,12 @@ NAMES = [
     "numpy",
     "ruff",
     "mypy",
+    "hatchling",
+    "packaging",
+    "pathspec",
+    "pluggy",
+    "tomlkit",
+    "trove-classifiers",
 ]
 
 for name in NAMES:

@@ -1,6 +1,5 @@
 import hashlib
 import re
-import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +8,7 @@ import duckdb
 from duckdb import DuckDBPyConnection as Connection
 
 from ledgersnow.dialect import to_duckdb
+from ledgersnow.plainfile import read_plain
 from ledgersnow.sqlcheck import split_statements
 
 NAME_RE = re.compile(r"V(\d{3,6})__([a-z0-9_]{1,60})\.sql")
@@ -38,16 +38,16 @@ def _checksum(data: bytes) -> str:
 def _read(path: Path) -> bytes:
     shown = _show(path.name)
     try:
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise MigrationError(f"migration file is not a regular file: {shown}")
-        if info.st_size > MAX_FILE_BYTES:
-            raise MigrationError(f"migration file is too large: {shown}")
-        return path.read_bytes()
+        data = read_plain(path, MAX_FILE_BYTES)
     except OSError as err:
         raise MigrationError(
             f"cannot read migration file {shown}: {err.strerror}"
         ) from err
+    if data is None:
+        raise MigrationError(f"migration file is not a regular file: {shown}")
+    if len(data) > MAX_FILE_BYTES:
+        raise MigrationError(f"migration file is too large: {shown}")
+    return data
 
 
 def load_migrations(folder: Path) -> list[Migration]:

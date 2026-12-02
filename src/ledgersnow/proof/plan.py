@@ -1,8 +1,8 @@
 import importlib.util
 import re
-import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import duckdb
@@ -10,10 +10,11 @@ from synthbiz.generate import Params, generate
 from synthbiz.io import write_dataset
 
 from ledgersnow.migrate import load_migrations
+from ledgersnow.plainfile import fill, replace_into
 from ledgersnow.proof.names import ProofNames, rename
 from ledgersnow.release import check_name, release_statements
 from ledgersnow.sqlcheck import scan
-from ledgersnow.warehouse import SQL_DIR, split_journal_lines
+from ledgersnow.warehouse import SQL_DIR, copy_to, split_journal_lines
 
 ACCOUNT_ROLE = "ACCOUNTADMIN"
 SEED = 42
@@ -90,6 +91,13 @@ def sql_file(path: Path, names: ProofNames) -> list[str]:
     return code_only(rename(text, names))
 
 
+def _write(target: Path, write: Callable[[Path], None]) -> None:
+    try:
+        replace_into(target, write)
+    except OSError as err:
+        raise PlanError(f"cannot write {target.name}: {err.strerror}") from err
+
+
 def prepare_data(work: Path, *, parquet: bool, folder: str | None = None) -> DataFiles:
     if parquet and importlib.util.find_spec("pyarrow") is None:
         raise PlanError("pyarrow is needed for the Parquet batch, or use --no-parquet")
@@ -98,7 +106,8 @@ def prepare_data(work: Path, *, parquet: bool, folder: str | None = None) -> Dat
     write_dataset(dataset, source)
     upload = work / "upload"
     files = split_journal_lines(source / "journal_lines.csv", upload)
-    shutil.copyfile(source / "chart_of_accounts.csv", upload / "chart_of_accounts.csv")
+    accounts = (source / "chart_of_accounts.csv").read_bytes()
+    _write(upload / "chart_of_accounts.csv", partial(fill, accounts))
     periods = tuple(f.stem.removeprefix("journal_lines_") for f in files)
     if len(periods) != MONTHS:
         raise PlanError(f"expected {MONTHS} periods, found {len(periods)}")
@@ -113,11 +122,9 @@ def prepare_data(work: Path, *, parquet: bool, folder: str | None = None) -> Dat
         write_dataset(dataset, work / "pq", "parquet")
         target = upload / f"journal_lines_{periods[-1]}.parquet"
         src = work / "pq" / "journal_lines.parquet"
-        conn.execute(
-            f"COPY (SELECT * FROM read_parquet(?) WHERE period = ?) "
-            f"TO '{target}' (FORMAT PARQUET)",
-            [str(src), periods[-1]],
-        )
+        query = "SELECT * FROM read_parquet(?) WHERE period = ?"
+        params: list[object] = [str(src), periods[-1]]
+        _write(target, partial(copy_to, conn, query, params, "FORMAT PARQUET"))
     conn.close()
     return DataFiles(check_folder(folder or str(upload)), periods, counts, parquet)
 

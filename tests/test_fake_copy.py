@@ -1,3 +1,5 @@
+import errno
+import os
 import re
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -300,6 +302,12 @@ def test_put_refuses_bad_sources(
         CopyError, match=re.escape("source is not a regular file: dir.csv")
     ):
         stage.put(folder, now=T0)
+    real = vendors_csv(tmp_path, "real.csv", ["V1,A,x,1"])
+    (tmp_path / "link.csv").symlink_to(real)
+    with pytest.raises(
+        CopyError, match=re.escape("source is not a regular file: link.csv")
+    ):
+        stage.put(tmp_path / "link.csv", now=T0)
     big = vendors_csv(tmp_path, "big.csv", ["V1,A,x,1"])
     monkeypatch.setattr(fake_copy, "MAX_FILE_BYTES", 10)
     with pytest.raises(CopyError, match=re.escape("source file is too large: big.csv")):
@@ -314,6 +322,45 @@ def test_put_overwrites_and_lists_sorted(stage: FakeStage, tmp_path: Path) -> No
     assert [f.name for f in stage.files()] == ["a.csv", "b.csv"]
     assert again.checksum != first.checksum
     assert again.staged_at == (T0 + DAY).replace(tzinfo=None)
+
+
+def test_put_replaces_a_link_at_the_staged_name(
+    stage: FakeStage, tmp_path: Path
+) -> None:
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (stage.folder / "v.csv").symlink_to(victim)
+    src = vendors_csv(tmp_path, "v.csv", ["V1,A,x,1"])
+    staged = stage.put(src, now=T0)
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not staged.path.is_symlink()
+    assert staged.path.read_bytes() == src.read_bytes()
+
+
+def test_put_refuses_a_folder_and_replaces_a_pipe_at_the_staged_name(
+    stage: FakeStage, tmp_path: Path
+) -> None:
+    src = vendors_csv(tmp_path, "v.csv", ["V1,A,x,1"])
+    (stage.folder / "d.csv").mkdir()
+    with pytest.raises(
+        CopyError,
+        match=re.escape(f"cannot write stage file d.csv: {os.strerror(errno.EISDIR)}"),
+    ):
+        stage.put(src, now=T0, name="d.csv")
+    assert stage.files() == []
+    os.mkfifo(stage.folder / "p.csv")
+    staged = stage.put(src, now=T0, name="p.csv")
+    assert staged.path.read_bytes() == src.read_bytes()
+    assert sorted(p.name for p in stage.folder.iterdir()) == ["d.csv", "p.csv"]
+
+
+def test_put_writes_shorter_data_over_a_longer_file(
+    stage: FakeStage, tmp_path: Path
+) -> None:
+    long = stage.put(vendors_csv(tmp_path, "v.csv", ["V1,A,x,1"] * 5), now=T0)
+    short = stage.put(vendors_csv(tmp_path, "v.csv", ["V1,A,x,1"]), now=T0)
+    assert short.path.read_text(encoding="utf-8") == VENDORS_HEADER + "V1,A,x,1\n"
+    assert short.checksum != long.checksum
 
 
 def test_real_csv_output_loads_every_table(

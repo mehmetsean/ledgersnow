@@ -1,6 +1,5 @@
 import hashlib
 import re
-import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -8,6 +7,7 @@ from pathlib import Path
 import duckdb
 from duckdb import DuckDBPyConnection as Connection
 
+from ledgersnow.plainfile import read_plain, write_plain
 from ledgersnow.schema import TABLES
 
 LOAD_WINDOW = timedelta(days=64)
@@ -71,7 +71,7 @@ class FakeStage:
             raise CopyError(f"no file format for stage file: {_show(target)}")
         data = _read_source(source)
         path = self.folder / target
-        path.write_bytes(data)
+        _write_plain(path, data)
         staged = StagedFile(target, path, hashlib.sha256(data).hexdigest(), _utc(now))
         self._files[target] = staged
         return staged
@@ -80,17 +80,25 @@ class FakeStage:
         return [self._files[name] for name in sorted(self._files)]
 
 
+def _write_plain(path: Path, data: bytes) -> None:
+    try:
+        write_plain(path, data)
+    except OSError as err:
+        shown = _show(path.name)
+        raise CopyError(f"cannot write stage file {shown}: {err.strerror}") from err
+
+
 def _read_source(source: Path) -> bytes:
     shown = _show(source.name)
     try:
-        info = source.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise CopyError(f"source is not a regular file: {shown}")
-        if info.st_size > MAX_FILE_BYTES:
-            raise CopyError(f"source file is too large: {shown}")
-        return source.read_bytes()
+        data = read_plain(source, MAX_FILE_BYTES)
     except OSError as err:
         raise CopyError(f"cannot read source file {shown}: {err.strerror}") from err
+    if data is None:
+        raise CopyError(f"source is not a regular file: {shown}")
+    if len(data) > MAX_FILE_BYTES:
+        raise CopyError(f"source file is too large: {shown}")
+    return data
 
 
 def _ensure_history(conn: Connection) -> None:

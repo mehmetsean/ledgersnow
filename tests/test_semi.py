@@ -234,13 +234,32 @@ def test_accounts_json_unreadable_files(tmp_path: Path) -> None:
     message = "accounts CSV cannot be read as UTF-8 CSV"
     bad = tmp_path / "bad.csv"
     bad.write_bytes(b"\xff\xfe\x00")
-    with pytest.raises(SemiError, match=re.escape(message)):
+    with pytest.raises(SemiError, match=re.escape(message) + "$"):
         accounts_json(bad)
-    with pytest.raises(SemiError, match=re.escape(message)):
+    with pytest.raises(
+        SemiError,
+        match=re.escape("cannot read accounts CSV: No such file or directory") + "$",
+    ):
         accounts_json(tmp_path / "none.csv")
     huge = write_csv(tmp_path / "huge.csv", "a" * 200_000 + "\n")
-    with pytest.raises(SemiError, match=re.escape(message)):
+    with pytest.raises(SemiError, match=re.escape(message) + "$"):
         accounts_json(huge)
+
+
+def test_accounts_json_refuses_a_link_and_a_big_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = write_csv(tmp_path / "a.csv", ",".join(NAMES) + "\n")
+    (tmp_path / "link.csv").symlink_to(real)
+    with pytest.raises(
+        SemiError, match=re.escape("accounts CSV is not a regular file") + "$"
+    ):
+        accounts_json(tmp_path / "link.csv")
+    monkeypatch.setattr(semi, "MAX_BYTES", 10)
+    with pytest.raises(
+        SemiError, match=re.escape("accounts CSV is larger than 10 bytes") + "$"
+    ):
+        accounts_json(real)
 
 
 cell = st.one_of(st.none(), st.text(max_size=12))
