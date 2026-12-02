@@ -160,6 +160,26 @@ def test_prepare_data_needs_the_expected_number_of_periods(
         prepare_data(tmp_path, parquet=False)
 
 
+@pytest.mark.parametrize(
+    "name", ["chart_of_accounts.csv", "journal_lines_2025-03.parquet"]
+)
+def test_prepare_data_refuses_a_link_at_an_upload_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+
+    def planted(src: Path, out: Path) -> list[Path]:
+        files = real(src, out)
+        (out / name).symlink_to(victim)
+        return files
+
+    monkeypatch.setattr(plan, "split_journal_lines", planted)
+    with pytest.raises(PlanError, match=re.escape(f"not a regular file: {name}")):
+        prepare_data(tmp_path / "work", parquet=True)
+    assert victim.read_text(encoding="utf-8") == "keep"
+
+
 @pytest.mark.parametrize("bad", ["a'b", "a\\b", "a\nb", "", "a\x00b"])
 def test_check_folder_refuses(bad: str) -> None:
     with pytest.raises(

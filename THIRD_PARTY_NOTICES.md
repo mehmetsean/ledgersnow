@@ -1,6 +1,6 @@
 # Third-party notices
 
-Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, pyarrow, snowflake-snowpark-python, ruff, mypy. Optional extra `proof`: snowflake-connector-python (pinned 4.8.1). The build tool hatchling (1.33.0) builds the package. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
+Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev tools: pytest, pytest-cov, pytest-xdist, hypothesis, pyarrow, snowflake-snowpark-python, ruff, mypy, hatchling. Optional extra `proof`: snowflake-connector-python (pinned 4.8.1). The build tool hatchling (1.33.0) builds the package, and is also a dev tool because `tests/test_wheel.py` builds a wheel with it. Each keeps its own license. Licenses as listed in the installed package metadata (check: `python scripts/list_licenses.py`):
 
 - duckdb 2.0.1: MIT (metadata gives the license as a classifier)
 - sqlglot 30.35.0: MIT
@@ -15,8 +15,12 @@ Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev to
 - numpy, not pinned here, installed by that extra: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
 - ruff 0.17.6: MIT
 - mypy 2.4.1: MIT
+- hatchling 1.33.0: MIT
+- pathspec, not pinned here, installed by hatchling: MPL-2.0 (metadata gives the license as a classifier)
+- pluggy, not pinned here, installed by hatchling: MIT
+- trove-classifiers, not pinned here, installed by hatchling: Apache-2.0 (metadata gives the license as a classifier)
 
-hatchling is the build backend and is not installed in the check environment. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.
+hatchling is also the build backend. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.
 
 Snowflake documentation: the settings, credit rates and statement forms in this repo were read from docs.snowflake.com pages (URLs and read dates are in docs/cost.md, credits.toml and docs/spec.md). No Snowflake text or code is copied. Snowflake is a trademark of Snowflake Inc., and this repo is not affiliated with it.
 

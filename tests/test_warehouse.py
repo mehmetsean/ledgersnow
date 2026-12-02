@@ -318,6 +318,21 @@ def test_split_refuses_a_bad_period(tmp_path: Path) -> None:
         split_journal_lines(source, tmp_path / "out")
 
 
+def test_split_refuses_a_link_at_a_target_name(tmp_path: Path) -> None:
+    source = tmp_path / "in.csv"
+    source.write_text("line_id,period\nL1,2025-01\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (out / "journal_lines_2025-01.csv").symlink_to(victim)
+    with pytest.raises(
+        WarehouseError, match="not a regular file: journal_lines_2025-01.csv"
+    ):
+        split_journal_lines(source, out)
+    assert victim.read_text(encoding="utf-8") == "keep"
+
+
 def test_accounts_merge_and_dim_account(
     env: Ledger, source_dir: Path, dataset: Dataset
 ) -> None:

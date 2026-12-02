@@ -118,6 +118,7 @@ It compares both final tables first and prints the timings only if they match. F
 - The policy bodies ran on DuckDB as macros. `IS_ROLE_IN_SESSION` there only checks the roles set by `with_session_roles`, and it does not follow the role hierarchy as Snowflake does. Creating roles, grants, attaching the policies and enforcement were not run on Snowflake. The roles and grants are checked as text and by a grant model that applies the rules in [docs/adr/0008-security-as-code.md](docs/adr/0008-security-as-code.md).
 - The security files use the database name `LEDGERSNOW_DEV` and the warehouse name `LEDGER_WH`. `sql/ops/warehouse.sql` creates the warehouse (written, not run).
 - The resource monitor, the warehouse, the clone and swap statements and the policy reference read are text that was checked by rules and tests, not run. The credit rates are from one documentation page read on one date and cover Gen1 warehouses only. The monitor quota of 10 credits is a demo value. See [docs/cost.md](docs/cost.md).
+- The file readers and writers open files with `O_NOFOLLOW` and `O_NONBLOCK` and refuse links and non-regular files (`src/ledgersnow/plainfile.py`, `tests/test_plainfile.py`). Those flags exist on macOS and Linux, so the local code needs one of them. Windows is not supported.
 - All data is synthetic. See [DATA.md](DATA.md).
 
 Decision support only. Not legal, tax, accounting or assurance advice. No guarantee of compliance.

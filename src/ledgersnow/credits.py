@@ -1,7 +1,9 @@
 import tomllib
 from pathlib import Path
 
-DEFAULT_PATH = Path(__file__).resolve().parents[2] / "credits.toml"
+from ledgersnow.resources import data_dir
+
+DEFAULT_PATH = data_dir() / "credits.toml"
 
 
 SYNONYMS = {

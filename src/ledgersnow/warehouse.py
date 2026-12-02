@@ -9,9 +9,11 @@ from duckdb import DuckDBPyConnection as Connection
 from ledgersnow.dialect import to_duckdb
 from ledgersnow.fake_copy import FakeStage, copy_into
 from ledgersnow.fake_stream import FakeStream
+from ledgersnow.plainfile import missing_or_plain
+from ledgersnow.resources import data_dir
 from ledgersnow.sqlcheck import ddl_body, normalize, split_statements
 
-SQL_DIR = Path(__file__).resolve().parent.parent.parent / "sql"
+SQL_DIR = data_dir() / "sql"
 STREAM_TABLE = "RAW.journal_lines_stream"
 DT_NAME = "MART.dt_trial_balance_monthly"
 SNAPSHOT = "MART.trial_balance_snapshot"
@@ -72,6 +74,8 @@ def split_journal_lines(source: Path, out: Path) -> list[Path]:
         if PERIOD_RE.fullmatch(str(period)) is None:
             raise WarehouseError(f"bad period value: {str(period)[:20]!r}")
         target = out / f"journal_lines_{period}.csv"
+        if not missing_or_plain(target):
+            raise WarehouseError(f"not a regular file: {target.name}")
         conn.execute(
             f"COPY (SELECT * FROM {reader} WHERE period = ?) "
             f"TO '{target}' (HEADER, FORMAT CSV)",

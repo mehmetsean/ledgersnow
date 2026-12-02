@@ -243,6 +243,22 @@ def test_accounts_json_unreadable_files(tmp_path: Path) -> None:
         accounts_json(huge)
 
 
+def test_accounts_json_refuses_a_link_and_a_big_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = write_csv(tmp_path / "a.csv", ",".join(NAMES) + "\n")
+    (tmp_path / "link.csv").symlink_to(real)
+    with pytest.raises(
+        SemiError, match=re.escape("accounts CSV is not a regular file") + "$"
+    ):
+        accounts_json(tmp_path / "link.csv")
+    monkeypatch.setattr(semi, "MAX_BYTES", 10)
+    with pytest.raises(
+        SemiError, match=re.escape("accounts CSV is larger than 10 bytes") + "$"
+    ):
+        accounts_json(real)
+
+
 cell = st.one_of(st.none(), st.text(max_size=12))
 account = st.tuples(st.text(min_size=1, max_size=8), cell, cell, cell, cell)
 

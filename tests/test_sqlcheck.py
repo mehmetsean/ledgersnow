@@ -719,6 +719,13 @@ def test_check_file_missing(tmp_path: Path) -> None:
     assert findings[0].message.startswith("cannot read file: ")
 
 
+def test_check_file_link(tmp_path: Path) -> None:
+    real = tmp_path / "a.sql"
+    real.write_text("CREATE SCHEMA IF NOT EXISTS RAW;\n", encoding="utf-8")
+    (tmp_path / "link.sql").symlink_to(real)
+    assert check_file(tmp_path / "link.sql")[0].message == "not a regular file"
+
+
 def test_check_file_directory(tmp_path: Path) -> None:
     folder = tmp_path / "d.sql"
     folder.mkdir()

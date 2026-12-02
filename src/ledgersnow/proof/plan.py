@@ -10,6 +10,7 @@ from synthbiz.generate import Params, generate
 from synthbiz.io import write_dataset
 
 from ledgersnow.migrate import load_migrations
+from ledgersnow.plainfile import missing_or_plain
 from ledgersnow.proof.names import ProofNames, rename
 from ledgersnow.release import check_name, release_statements
 from ledgersnow.sqlcheck import scan
@@ -90,6 +91,11 @@ def sql_file(path: Path, names: ProofNames) -> list[str]:
     return code_only(rename(text, names))
 
 
+def _plain_target(path: Path) -> None:
+    if not missing_or_plain(path):
+        raise PlanError(f"not a regular file: {path.name}")
+
+
 def prepare_data(work: Path, *, parquet: bool, folder: str | None = None) -> DataFiles:
     if parquet and importlib.util.find_spec("pyarrow") is None:
         raise PlanError("pyarrow is needed for the Parquet batch, or use --no-parquet")
@@ -98,6 +104,7 @@ def prepare_data(work: Path, *, parquet: bool, folder: str | None = None) -> Dat
     write_dataset(dataset, source)
     upload = work / "upload"
     files = split_journal_lines(source / "journal_lines.csv", upload)
+    _plain_target(upload / "chart_of_accounts.csv")
     shutil.copyfile(source / "chart_of_accounts.csv", upload / "chart_of_accounts.csv")
     periods = tuple(f.stem.removeprefix("journal_lines_") for f in files)
     if len(periods) != MONTHS:
@@ -113,6 +120,7 @@ def prepare_data(work: Path, *, parquet: bool, folder: str | None = None) -> Dat
         write_dataset(dataset, work / "pq", "parquet")
         target = upload / f"journal_lines_{periods[-1]}.parquet"
         src = work / "pq" / "journal_lines.parquet"
+        _plain_target(target)
         conn.execute(
             f"COPY (SELECT * FROM read_parquet(?) WHERE period = ?) "
             f"TO '{target}' (FORMAT PARQUET)",
