@@ -1,17 +1,10 @@
 import errno
 import os
+import secrets
 import stat
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
-
-
-def missing_or_plain(path: Path) -> bool:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return stat.S_ISREG(info.st_mode)
 
 
 def read_plain(path: Path, limit: int) -> bytes | None:
@@ -31,20 +24,21 @@ def read_plain(path: Path, limit: int) -> bytes | None:
         os.close(fd)
 
 
-def write_plain(path: Path, data: bytes) -> bool:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+def replace_into(target: Path, write: Callable[[Path], None]) -> None:
+    temp = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
     try:
-        fd = os.open(path, flags, 0o644)
-    except OSError as err:
-        if err.errno in (errno.ELOOP, errno.EISDIR):
-            return False
-        raise
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return False
-        with os.fdopen(fd, "wb", closefd=False) as handle:
-            handle.truncate()
-            handle.write(data)
+        write(temp)
+        os.replace(temp, target)
     finally:
-        os.close(fd)
-    return True
+        temp.unlink(missing_ok=True)
+
+
+def fill(data: bytes, temp: Path) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(temp, flags, 0o644)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+def write_plain(path: Path, data: bytes) -> None:
+    replace_into(path, partial(fill, data))

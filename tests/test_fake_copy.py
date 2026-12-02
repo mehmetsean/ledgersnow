@@ -324,46 +324,34 @@ def test_put_overwrites_and_lists_sorted(stage: FakeStage, tmp_path: Path) -> No
     assert again.staged_at == (T0 + DAY).replace(tzinfo=None)
 
 
-def test_put_refuses_a_link_at_the_staged_name(
+def test_put_replaces_a_link_at_the_staged_name(
     stage: FakeStage, tmp_path: Path
 ) -> None:
     victim = tmp_path / "victim.txt"
     victim.write_text("keep", encoding="utf-8")
     (stage.folder / "v.csv").symlink_to(victim)
     src = vendors_csv(tmp_path, "v.csv", ["V1,A,x,1"])
-    with pytest.raises(
-        CopyError, match=re.escape("stage file is not a regular file: v.csv")
-    ):
-        stage.put(src, now=T0)
+    staged = stage.put(src, now=T0)
     assert victim.read_text(encoding="utf-8") == "keep"
-    assert stage.files() == []
+    assert not staged.path.is_symlink()
+    assert staged.path.read_bytes() == src.read_bytes()
 
 
-def test_put_refuses_a_folder_or_a_pipe_at_the_staged_name(
+def test_put_refuses_a_folder_and_replaces_a_pipe_at_the_staged_name(
     stage: FakeStage, tmp_path: Path
 ) -> None:
     src = vendors_csv(tmp_path, "v.csv", ["V1,A,x,1"])
     (stage.folder / "d.csv").mkdir()
     with pytest.raises(
-        CopyError, match=re.escape("stage file is not a regular file: d.csv")
+        CopyError,
+        match=re.escape(f"cannot write stage file d.csv: {os.strerror(errno.EISDIR)}"),
     ):
         stage.put(src, now=T0, name="d.csv")
-    os.mkfifo(stage.folder / "q.csv")
-    with pytest.raises(
-        CopyError,
-        match=re.escape(f"cannot write stage file q.csv: {os.strerror(errno.ENXIO)}"),
-    ):
-        stage.put(src, now=T0, name="q.csv")
-    os.mkfifo(stage.folder / "p.csv")
-    reader = os.open(stage.folder / "p.csv", os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        with pytest.raises(
-            CopyError, match=re.escape("stage file is not a regular file: p.csv")
-        ):
-            stage.put(src, now=T0, name="p.csv")
-    finally:
-        os.close(reader)
     assert stage.files() == []
+    os.mkfifo(stage.folder / "p.csv")
+    staged = stage.put(src, now=T0, name="p.csv")
+    assert staged.path.read_bytes() == src.read_bytes()
+    assert sorted(p.name for p in stage.folder.iterdir()) == ["d.csv", "p.csv"]
 
 
 def test_put_writes_shorter_data_over_a_longer_file(

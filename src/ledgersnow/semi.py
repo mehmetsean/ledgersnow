@@ -38,7 +38,7 @@ def accounts_json(source: Path) -> str:
     try:
         data = read_plain(source, MAX_BYTES)
     except OSError as err:
-        raise SemiError("accounts CSV cannot be read as UTF-8 CSV") from err
+        raise SemiError(f"cannot read accounts CSV: {err.strerror}") from err
     if data is None:
         raise SemiError("accounts CSV is not a regular file")
     if len(data) > MAX_BYTES:

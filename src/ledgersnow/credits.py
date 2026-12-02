@@ -31,9 +31,15 @@ def _positive(value: object, label: str) -> int:
 
 def load_rates(path: Path = DEFAULT_PATH) -> tuple[dict[str, int], int]:
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as err:
-        raise CreditsError(f"cannot read {path.name}: {err}") from err
+        text = path.read_text(encoding="utf-8")
+    except OSError as err:
+        raise CreditsError(f"cannot read {path.name}: {err.strerror}") from err
+    except UnicodeDecodeError as err:
+        raise CreditsError(f"{path.name} is not valid UTF-8") from err
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as err:
+        raise CreditsError(f"{path.name} is not valid TOML: {err}") from err
     table = data.get("credits_per_hour")
     source = data.get("source")
     if not isinstance(table, dict) or not table:

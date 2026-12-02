@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import duckdb
@@ -9,7 +10,7 @@ from duckdb import DuckDBPyConnection as Connection
 from ledgersnow.dialect import to_duckdb
 from ledgersnow.fake_copy import FakeStage, copy_into
 from ledgersnow.fake_stream import FakeStream
-from ledgersnow.plainfile import missing_or_plain
+from ledgersnow.plainfile import replace_into
 from ledgersnow.resources import data_dir
 from ledgersnow.sqlcheck import ddl_body, normalize, split_statements
 
@@ -60,6 +61,12 @@ def load_batch(conn: Connection, batch: Batch) -> BatchResult:
     )
 
 
+def copy_to(
+    conn: Connection, query: str, params: list[object], options: str, temp: Path
+) -> None:
+    conn.execute(f"COPY ({query}) TO '{temp}' ({options})", params)
+
+
 def split_journal_lines(source: Path, out: Path) -> list[Path]:
     if "'" in str(out):
         raise WarehouseError("output folder name must not contain a quote")
@@ -74,13 +81,14 @@ def split_journal_lines(source: Path, out: Path) -> list[Path]:
         if PERIOD_RE.fullmatch(str(period)) is None:
             raise WarehouseError(f"bad period value: {str(period)[:20]!r}")
         target = out / f"journal_lines_{period}.csv"
-        if not missing_or_plain(target):
-            raise WarehouseError(f"not a regular file: {target.name}")
-        conn.execute(
-            f"COPY (SELECT * FROM {reader} WHERE period = ?) "
-            f"TO '{target}' (HEADER, FORMAT CSV)",
-            [str(source), period],
+        query = f"SELECT * FROM {reader} WHERE period = ?"
+        write = partial(
+            copy_to, conn, query, [str(source), period], "HEADER, FORMAT CSV"
         )
+        try:
+            replace_into(target, write)
+        except OSError as err:
+            raise WarehouseError(f"cannot write {target.name}: {err.strerror}") from err
         files.append(target)
     conn.close()
     return files

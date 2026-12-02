@@ -1022,6 +1022,7 @@ def test_read_usage_hand_derived() -> None:
     assert "outside the monitor and outside this estimate" in note
     assert "not an upper bound" in note
     assert "each time the warehouse starts" in note
+    assert "leaves out the time between steps and the auto-suspend wait" in note
     short = read_usage(
         FakeRunner(),
         NAMES,
@@ -1030,18 +1031,6 @@ def test_read_usage_hand_derived() -> None:
     )
     assert short["estimated_credits"] == 0.0167
     assert read_usage(FakeRunner(), NAMES, [], NO_SCRUB)["estimated_credits"] == 0.0
-
-
-def test_read_usage_is_an_estimate_below_two_starts() -> None:
-    results = [
-        StepResult("a", "R", "ok", elapsed_seconds=10.0),
-        StepResult("b", "R", "ok", elapsed_seconds=10.0),
-    ]
-    out = read_usage(FakeRunner(), NAMES, results, NO_SCRUB)
-    assert "upper_bound_credits" not in out
-    two_starts = 2 * round(60 / 3600, 4)
-    assert out["estimated_credits"] == 0.0167
-    assert out["estimated_credits"] < two_starts
 
 
 def test_read_usage_with_rows_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -19,6 +19,8 @@ class StreamError(ValueError):
 
 
 def state_table(source: str, append_only: bool) -> str:
+    if NAME_RE.fullmatch(source) is None:
+        raise StreamError(f"source must be schema.table, got {source!r}")
     schema, table = source.lower().split(".")
     kind = "append" if append_only else "standard"
     # length prefix

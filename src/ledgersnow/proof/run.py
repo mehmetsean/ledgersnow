@@ -271,10 +271,11 @@ def read_usage(
         out["estimate_note"] = (
             f"An estimate, not an upper bound and not billing data: {SIZE} "
             "running for the summed step time of the run, with the 60 second "
-            "minimum applied once, from credits.toml. Snowflake bills the minimum "
-            "each time the warehouse starts and keeps billing until it suspends, "
-            "so the billed credits can be higher. Serverless task credits (tasks "
-            "with no warehouse) are outside the monitor and outside this estimate."
+            "minimum applied once, from credits.toml. It leaves out the time "
+            "between steps and the auto-suspend wait. Snowflake bills the minimum "
+            "each time the warehouse starts, so the billed credits can be higher. "
+            "Serverless task credits (tasks with no warehouse) are outside the "
+            "monitor and outside this estimate."
         )
     except CreditsError as err:
         out["estimated_credits"] = None

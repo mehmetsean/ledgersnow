@@ -81,13 +81,11 @@ class FakeStage:
 
 
 def _write_plain(path: Path, data: bytes) -> None:
-    shown = _show(path.name)
     try:
-        done = write_plain(path, data)
+        write_plain(path, data)
     except OSError as err:
+        shown = _show(path.name)
         raise CopyError(f"cannot write stage file {shown}: {err.strerror}") from err
-    if not done:
-        raise CopyError(f"stage file is not a regular file: {shown}")
 
 
 def _read_source(source: Path) -> bytes:

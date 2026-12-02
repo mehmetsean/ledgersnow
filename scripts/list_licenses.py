@@ -15,8 +15,10 @@ NAMES = [
     "ruff",
     "mypy",
     "hatchling",
+    "packaging",
     "pathspec",
     "pluggy",
+    "tomlkit",
     "trove-classifiers",
 ]
 

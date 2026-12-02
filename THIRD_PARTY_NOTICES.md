@@ -16,8 +16,10 @@ Runtime dependencies: duckdb (pinned 2.0.1) and sqlglot (pinned 30.35.0). Dev to
 - ruff 0.17.6: MIT
 - mypy 2.4.1: MIT
 - hatchling 1.33.0: MIT
+- packaging, not pinned here, installed by hatchling: Apache-2.0 OR BSD-2-Clause
 - pathspec, not pinned here, installed by hatchling: MPL-2.0 (metadata gives the license as a classifier)
 - pluggy, not pinned here, installed by hatchling: MIT
+- tomlkit, not pinned here, installed by hatchling: MIT
 - trove-classifiers, not pinned here, installed by hatchling: Apache-2.0 (metadata gives the license as a classifier)
 
 hatchling is also the build backend. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.

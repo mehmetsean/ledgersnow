@@ -234,12 +234,15 @@ def test_accounts_json_unreadable_files(tmp_path: Path) -> None:
     message = "accounts CSV cannot be read as UTF-8 CSV"
     bad = tmp_path / "bad.csv"
     bad.write_bytes(b"\xff\xfe\x00")
-    with pytest.raises(SemiError, match=re.escape(message)):
+    with pytest.raises(SemiError, match=re.escape(message) + "$"):
         accounts_json(bad)
-    with pytest.raises(SemiError, match=re.escape(message)):
+    with pytest.raises(
+        SemiError,
+        match=re.escape("cannot read accounts CSV: No such file or directory") + "$",
+    ):
         accounts_json(tmp_path / "none.csv")
     huge = write_csv(tmp_path / "huge.csv", "a" * 200_000 + "\n")
-    with pytest.raises(SemiError, match=re.escape(message)):
+    with pytest.raises(SemiError, match=re.escape(message) + "$"):
         accounts_json(huge)
 
 

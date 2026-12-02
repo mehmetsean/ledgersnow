@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from ledgersnow.plainfile import missing_or_plain, read_plain, write_plain
+from ledgersnow.plainfile import read_plain, replace_into, write_plain
 
 
 def test_read_plain_reads_at_most_one_byte_over_the_limit(tmp_path: Path) -> None:
@@ -33,49 +33,86 @@ def test_read_plain_passes_other_errors_on(tmp_path: Path) -> None:
         read_plain(tmp_path / "none.txt", 10)
 
 
-def test_write_plain_leaves_a_link_target_alone(tmp_path: Path) -> None:
+def test_write_plain_replaces_a_link_and_leaves_its_target_alone(
+    tmp_path: Path,
+) -> None:
     victim = tmp_path / "victim.txt"
     victim.write_bytes(b"keep")
     (tmp_path / "link.csv").symlink_to(victim)
-    assert write_plain(tmp_path / "link.csv", b"new") is False
+    write_plain(tmp_path / "link.csv", b"new")
     assert victim.read_bytes() == b"keep"
+    assert not (tmp_path / "link.csv").is_symlink()
+    assert (tmp_path / "link.csv").read_bytes() == b"new"
     (tmp_path / "dangling.csv").symlink_to(tmp_path / "nowhere.txt")
-    assert write_plain(tmp_path / "dangling.csv", b"new") is False
+    write_plain(tmp_path / "dangling.csv", b"new")
     assert not (tmp_path / "nowhere.txt").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "dangling.csv",
+        "link.csv",
+        "victim.txt",
+    ]
 
 
-def test_write_plain_refuses_a_folder_and_a_pipe(tmp_path: Path) -> None:
-    (tmp_path / "d").mkdir()
-    assert write_plain(tmp_path / "d", b"new") is False
+def test_write_plain_replaces_a_hard_link_and_leaves_the_other_name_alone(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"keep")
+    os.link(outside, tmp_path / "a.csv")
+    write_plain(tmp_path / "a.csv", b"new")
+    assert outside.read_bytes() == b"keep"
+    assert (tmp_path / "a.csv").read_bytes() == b"new"
+
+
+def test_write_plain_replaces_a_pipe_and_refuses_a_folder(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "pipe")
-    with pytest.raises(OSError) as caught:
-        write_plain(tmp_path / "pipe", b"new")
-    assert caught.value.errno == errno.ENXIO
-    reader = os.open(tmp_path / "pipe", os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        assert write_plain(tmp_path / "pipe", b"new") is False
-    finally:
-        os.close(reader)
+    write_plain(tmp_path / "pipe", b"new")
+    assert (tmp_path / "pipe").read_bytes() == b"new"
+    (tmp_path / "d").mkdir()
+    with pytest.raises(IsADirectoryError):
+        write_plain(tmp_path / "d", b"new")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["d", "pipe"]
+
+
+def test_failed_write_keeps_the_old_file_and_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "a.csv"
+    path.write_bytes(b"old")
+
+    def broken(src: object, dst: object) -> None:
+        raise OSError(errno.EIO, "boom")
+
+    monkeypatch.setattr(os, "replace", broken)
+    with pytest.raises(OSError, match="boom"):
+        write_plain(path, b"new")
+    assert path.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.csv"]
+
+
+def test_failed_fill_keeps_the_old_file_and_leaves_no_temp_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.csv"
+    path.write_bytes(b"old")
+
+    def fill(temp: Path) -> None:
+        temp.write_bytes(b"half")
+        raise RuntimeError("stopped")
+
+    with pytest.raises(RuntimeError, match="stopped"):
+        replace_into(path, fill)
+    assert path.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.csv"]
 
 
 def test_write_plain_creates_and_replaces(tmp_path: Path) -> None:
     path = tmp_path / "a.csv"
-    assert write_plain(path, b"long text") is True
-    assert write_plain(path, b"short") is True
+    write_plain(path, b"long text")
+    write_plain(path, b"short")
     assert path.read_bytes() == b"short"
     with pytest.raises(FileNotFoundError):
         write_plain(tmp_path / "none" / "a.csv", b"x")
-
-
-def test_missing_or_plain(tmp_path: Path) -> None:
-    real = tmp_path / "real.txt"
-    real.write_bytes(b"x")
-    (tmp_path / "link.txt").symlink_to(real)
-    assert missing_or_plain(tmp_path / "none.txt") is True
-    assert missing_or_plain(real) is True
-    assert missing_or_plain(tmp_path / "link.txt") is False
-    assert missing_or_plain(tmp_path) is False
-    assert missing_or_plain(tmp_path / ("n" * 300)) is False
 
 
 @settings(max_examples=50, deadline=None)
@@ -85,5 +122,5 @@ def test_write_then_read_gives_the_data_cut_at_the_limit(
 ) -> None:
     path = tmp_path_factory.mktemp("plain") / "a.bin"
     path.write_bytes(b"old content that is longer than most examples" * 2)
-    assert write_plain(path, data) is True
+    write_plain(path, data)
     assert read_plain(path, limit) == data[: limit + 1]

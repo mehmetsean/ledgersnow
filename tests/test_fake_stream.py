@@ -1,3 +1,5 @@
+import re
+
 import duckdb
 import pytest
 from hypothesis import given
@@ -185,3 +187,11 @@ def test_streams_on_a_b_c_and_a_b_c_keep_their_own_state() -> None:
     connection.execute("INSERT INTO A.B_C VALUES ('c', 3)")
     assert one.consume(connection) == 2
     assert two.read(connection) == [Change("INSERT", False, ("c", 3))]
+
+
+@pytest.mark.parametrize("bad", ["a.b.c", "a", "a.", ".b", "a.b c"])
+def test_state_table_refuses_a_bad_source(bad: str) -> None:
+    with pytest.raises(
+        StreamError, match=re.escape(f"source must be schema.table, got {bad!r}")
+    ):
+        state_table(bad, True)
