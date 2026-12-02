@@ -18,6 +18,13 @@ class StreamError(ValueError):
     pass
 
 
+def state_table(source: str, append_only: bool) -> str:
+    schema, table = source.lower().split(".")
+    kind = "append" if append_only else "standard"
+    # length prefix
+    return f"META.stream_{kind}_{len(schema)}_{schema}_{table}"
+
+
 @dataclass(frozen=True)
 class Change:
     action: str
@@ -38,8 +45,7 @@ class FakeStream:
         self.append_only = append_only
         self.key = tuple(key)
         self._quoted_key = tuple(quote(k) for k in key)
-        kind = "append" if append_only else "standard"
-        self._state = f"META.stream_{source.replace('.', '_').lower()}_{kind}"
+        self._state = state_table(source, append_only)
 
     def _ensure(self, conn: Connection) -> None:
         conn.execute("CREATE SCHEMA IF NOT EXISTS META")
