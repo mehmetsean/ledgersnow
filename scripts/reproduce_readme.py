@@ -9,6 +9,7 @@ from types import ModuleType
 
 ROOT = Path(__file__).resolve().parent.parent
 HEADLINE = ("medium", 12)
+OPENING_END = "\n## What is built"
 
 
 def load_bench() -> ModuleType:
@@ -73,10 +74,12 @@ def compare(
             problems.append(f"benchmark.md row {key}: expected {want}, found {have}")
     if HEADLINE in fresh:
         phrase = f"{fresh[HEADLINE][2]:.1f} times as many input rows"
+        if OPENING_END not in readme:
+            problems.append(f"README has no {OPENING_END.strip()!r} heading")
         if phrase not in readme:
             problems.append(f"README does not say: {phrase}")
-        elif phrase not in readme.split("\n## ")[0]:
-            problems.append(f"README first section does not say: {phrase}")
+        elif OPENING_END in readme and phrase not in readme.split(OPENING_END)[0]:
+            problems.append(f"README opening does not say: {phrase}")
         pair = f"{fresh[HEADLINE][0]} over {fresh[HEADLINE][1]}"
         for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
             if pair not in text:
@@ -90,23 +93,109 @@ def compare(
 
 TIME_NOTE = "a rerun can show the full rebuild as faster than the incremental path"
 SIZE_NOTE = "input size ratio by construction"
-ONE_NOTE = "The time ratio at that set was about 1.0"
-RANGE_CLAIM = re.compile(r"between \d+(?:\.\d+)? and \d+(?:\.\d+)? (?:times|across)")
+EQUAL_NOTE = "In one recorded session the two timings were about equal at that set"
+NO_SPEED_NOTE = "this repo makes no speed claim"
+ONE_NOTE = "The time ratio at that set was about"
+EQUAL_BAND = (0.9, 1.1)
+RANGE_CLAIM = re.compile(
+    r"between\s+\d+(?:\.\d+)?\s+and\s+\d+(?:\.\d+)?\s+(?:times|across)", re.IGNORECASE
+)
+SPEED_WORDS = re.compile(
+    r"\b(?:fast\w*|slow\w*|quick\w*|speed\w*|twice|half\s+the\s+time"
+    r"|timings?|time\s+ratio|same\s+time|as\s+long|longer|shorter|equal\w*"
+    r"|outperform\w*|beats?|times\b(?!\s+as\s+many\b)"
+    r"|\d+(?:\.\d+)?\s*(?:x|ms|s|sec\w*|milliseconds?|minutes?))\b",
+    re.IGNORECASE,
+)
+ALLOWED_SPEED = (
+    "This is an input size ratio by construction (rows in `RAW` over rows in "
+    "the new batch: 3618 over 338), not a speed result.",
+    "In one recorded session the two timings were about equal at that set "
+    "([docs/benchmark.md](docs/benchmark.md)).",
+    "Nothing reruns them, so this repo makes no speed claim.",
+    "The clustering key file is optional and makes no speed claim: the "
+    "documentation describes clustering for tables of multiple terabytes, and "
+    "this data is far smaller.",
+    "It compares both final tables first and prints the timings only if they match.",
+    "Timings vary from run to run, and for the medium set at 12 months the two "
+    "paths took about the same time in that session, so a rerun can show the "
+    "full rebuild as faster than the incremental path.",
+    "Quote the row ratio, not a time ratio.",
+    "`scripts/reproduce_readme.py --check` refuses a README sentence with a "
+    "listed speed word (such as faster, twice or time ratio) unless the "
+    "sentence is on its allowed list.",
+)
+BLOCK_LINE = re.compile(r"(?:[-*+]\s|#|\||\d+\.\s|```)")
+MARKER = re.compile(r"^(?:[-*+]|#+|\d+\.)\s+")
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def blocks(text: str) -> list[str]:
+    parts: list[list[str]] = []
+    closed = True
+    for line in text.split("\n"):
+        flat = " ".join(line.split())
+        if not flat:
+            closed = True
+            continue
+        if closed or BLOCK_LINE.match(flat):
+            parts.append([flat])
+        else:
+            parts[-1].append(flat)
+        closed = flat.startswith(("#", "|", "```"))
+    return [" ".join(part) for part in parts]
+
+
+def sentences(text: str) -> list[str]:
+    out = []
+    for block in blocks(text):
+        out += [s for s in SENTENCE_END.split(MARKER.sub("", block)) if s]
+    return out
+
+
+def speed_sentences(text: str) -> list[str]:
+    return [
+        s for s in sentences(text) if SPEED_WORDS.search(s) and s not in ALLOWED_SPEED
+    ]
+
+
+GROWS = re.compile(r"larger\s+for\s+the\s+larger\s+sets", re.IGNORECASE)
 
 
 def time_problems(readme: str, benchmark_md: str) -> list[str]:
     problems = []
     for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
-        if TIME_NOTE not in text:
-            problems.append(f"{label} does not say: {TIME_NOTE}")
-        for note in (SIZE_NOTE, ONE_NOTE):
+        for note in (TIME_NOTE, SIZE_NOTE):
             if note not in text:
                 problems.append(f"{label} does not say: {note}")
         if RANGE_CLAIM.search(text):
             problems.append(f"{label} claims a range for the time ratio")
-        if "larger for the larger sets" in text:
+        if GROWS.search(text):
             problems.append(f"{label} says the time ratio grows with the data")
+    for note in (EQUAL_NOTE, NO_SPEED_NOTE):
+        if note not in readme:
+            problems.append(f"README does not say: {note}")
+    for sentence in speed_sentences(readme):
+        problems.append(f"README compares the speed of the two paths: {sentence}")
+    row = table_rows(benchmark_md).get(HEADLINE)
+    if row is None:
+        problems.append(f"benchmark.md has no time ratio for {HEADLINE}")
+        return problems
+    if f"{ONE_NOTE} {row[6]} (" not in benchmark_md:
+        problems.append(f"benchmark.md does not say: {ONE_NOTE} {row[6]}")
+    if EQUAL_NOTE in readme and not about_equal(row[6]):
+        problems.append(
+            f"README says the timings were about equal, but the time ratio is {row[6]}"
+        )
     return problems
+
+
+def about_equal(cell: str) -> bool:
+    try:
+        value = float(cell)
+    except ValueError:
+        return False
+    return EQUAL_BAND[0] <= value <= EQUAL_BAND[1]
 
 
 NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}
