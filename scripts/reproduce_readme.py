@@ -96,8 +96,13 @@ SIZE_NOTE = "input size ratio by construction"
 EQUAL_NOTE = "In one recorded session the two timings were about equal at that set"
 NO_SPEED_NOTE = "this repo makes no speed claim"
 ONE_NOTE = "The time ratio at that set was about"
-RANGE_CLAIM = re.compile(r"between \d+(?:\.\d+)? and \d+(?:\.\d+)? (?:times|across)")
-QUOTED_TIME = re.compile(r"time ratio[^.\n]*\d")
+EQUAL_BAND = (0.9, 1.1)
+RANGE_CLAIM = re.compile(
+    r"between\s+\d+(?:\.\d+)?\s+and\s+\d+(?:\.\d+)?\s+(?:times|across)", re.IGNORECASE
+)
+QUOTED_TIME = re.compile(r"time\s+ratio[^.]*?\d", re.IGNORECASE)
+SPEED_CLAIM = re.compile(r"times\s+(?:as\s+long|faster|slower|quicker)", re.IGNORECASE)
+GROWS = re.compile(r"larger\s+for\s+the\s+larger\s+sets", re.IGNORECASE)
 
 
 def time_problems(readme: str, benchmark_md: str) -> list[str]:
@@ -108,19 +113,34 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
                 problems.append(f"{label} does not say: {note}")
         if RANGE_CLAIM.search(text):
             problems.append(f"{label} claims a range for the time ratio")
-        if "larger for the larger sets" in text:
+        if GROWS.search(text):
             problems.append(f"{label} says the time ratio grows with the data")
     for note in (EQUAL_NOTE, NO_SPEED_NOTE):
         if note not in readme:
             problems.append(f"README does not say: {note}")
     if QUOTED_TIME.search(readme):
         problems.append("README quotes a time ratio number")
+    if SPEED_CLAIM.search(readme):
+        problems.append("README makes a speed claim")
     row = table_rows(benchmark_md).get(HEADLINE)
     if row is None:
         problems.append(f"benchmark.md has no time ratio for {HEADLINE}")
-    elif f"{ONE_NOTE} {row[6]} (" not in benchmark_md:
+        return problems
+    if f"{ONE_NOTE} {row[6]} (" not in benchmark_md:
         problems.append(f"benchmark.md does not say: {ONE_NOTE} {row[6]}")
+    if EQUAL_NOTE in readme and not about_equal(row[6]):
+        problems.append(
+            f"README says the timings were about equal, but the time ratio is {row[6]}"
+        )
     return problems
+
+
+def about_equal(cell: str) -> bool:
+    try:
+        value = float(cell)
+    except ValueError:
+        return False
+    return EQUAL_BAND[0] <= value <= EQUAL_BAND[1]
 
 
 NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four"}

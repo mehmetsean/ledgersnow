@@ -107,8 +107,8 @@ def test_the_readme_may_not_quote_a_time_ratio_number() -> None:
 
 def test_the_benchmark_time_note_matches_its_table_cell() -> None:
     script = load()
-    assert script.time_problems(README_NOTE, BENCH.replace("| 1.0 |", "| 1.2 |")) == [
-        "benchmark.md does not say: The time ratio at that set was about 1.2"
+    assert script.time_problems(README_NOTE, BENCH.replace("| 1.0 |", "| 1.1 |")) == [
+        "benchmark.md does not say: The time ratio at that set was about 1.1"
     ]
     assert script.time_problems(README_NOTE, BENCH.replace(ONE, "x")) == [
         f"benchmark.md does not say: {ONE}"
@@ -127,11 +127,15 @@ def test_a_range_or_a_trend_is_refused() -> None:
     ):
         found = script.time_problems(f"{README_NOTE} {claim}", BENCH)
         assert found[0] == "README claims a range for the time ratio"
+        spaced = claim.replace(" ", "\n").upper()
+        found = script.time_problems(f"{README_NOTE} {spaced}", BENCH)
+        assert found[0] == "README claims a range for the time ratio"
         assert script.time_problems(README_NOTE, f"{BENCH} {claim}") == [
             "benchmark.md claims a range for the time ratio"
         ]
-    grows = script.time_problems(README_NOTE + " larger for the larger sets", BENCH)
-    assert grows == ["README says the time ratio grows with the data"]
+    for trend in (" larger for the larger sets", " Larger for the\nlarger sets"):
+        grows = script.time_problems(README_NOTE + trend, BENCH)
+        assert grows == ["README says the time ratio grows with the data"]
 
 
 def test_missing_table_row_is_reported() -> None:
@@ -230,3 +234,49 @@ def test_the_readme_says_the_fresh_demo_and_proof_numbers() -> None:
     script = load()
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert script.missing(readme, script.fresh_phrases()) == []
+
+
+def test_about_equal_must_match_the_table_cell() -> None:
+    script = load()
+    for cell in ("3.0", "0.8", "1.2", "n/a"):
+        bench = BENCH.replace("| 1.0 |", f"| {cell} |").replace(
+            "about 1.0 (", f"about {cell} ("
+        )
+        assert script.time_problems(README_NOTE, bench) == [
+            f"README says the timings were about equal, but the time ratio is {cell}"
+        ], cell
+    assert script.EQUAL_BAND == (0.9, 1.1)
+    for cell in ("0.9", "1.1"):
+        bench = BENCH.replace("| 1.0 |", f"| {cell} |").replace(
+            "about 1.0 (", f"about {cell} ("
+        )
+        assert script.time_problems(README_NOTE, bench) == [], cell
+    away = BENCH.replace("| 1.0 |", "| 3.0 |").replace("about 1.0 (", "about 3.0 (")
+    without = README_NOTE.replace(EQUAL, "x")
+    assert script.time_problems(without, away) == [f"README does not say: {EQUAL}"]
+
+
+def test_a_time_ratio_number_is_caught_in_any_case_and_across_lines() -> None:
+    script = load()
+    for quote in (
+        "Time ratio was 1.0.",
+        "TIME RATIO: 2",
+        "the time\nratio was 1.0",
+        "the time ratio\nwas 1.0",
+    ):
+        found = script.time_problems(f"{README_NOTE} {quote}", BENCH)
+        assert found == ["README quotes a time ratio number"], quote
+
+
+def test_speed_claims_are_refused_but_row_ratios_are_allowed() -> None:
+    script = load()
+    for claim in (
+        "1.0 times as long",
+        "merge was 3 times faster",
+        "3 Times Slower",
+        "2 times\nquicker",
+    ):
+        found = script.time_problems(f"{README_NOTE} {claim}", BENCH)
+        assert found == ["README makes a speed claim"], claim
+    rows = f"{README_NOTE} reads 10.7 times as many input rows"
+    assert script.time_problems(rows, BENCH) == []
