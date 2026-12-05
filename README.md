@@ -20,7 +20,7 @@ Snowflake has its own objects (stages, COPY INTO with load metadata, streams, ta
 
 ## The result
 
-- For the medium set (the medium synthetic set) with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. Check: `make check` recomputes the row ratio and both row counts with `scripts/reproduce_readme.py --check`.
+- For the medium synthetic set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. Check: `make check` recomputes the row ratio and both row counts with `scripts/reproduce_readme.py --check`.
 - In one recorded session the two timings were about equal at that set ([docs/benchmark.md](docs/benchmark.md)). Nothing reruns them, so this repo makes no speed claim.
 - Nothing has run on Snowflake, so there is no Snowflake result. The table under "What ran locally and what did not" gives the label of each area.
 
