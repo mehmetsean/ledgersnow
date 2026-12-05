@@ -20,39 +20,43 @@ def load() -> ModuleType:
 TABLE = (
     "| size | months | a | b | c | d | e | f | g |\n"
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
-    "| medium | 12 | 3618 | 338 | 1 | 2 | 1.2 | 10.7 | 10.8 |\n"
+    "| medium | 12 | 3618 | 338 | 1 | 2 | 1.0 | 10.7 | 10.8 |\n"
 )
 FRESH = {("medium", 12): (3618, 338, 10.7, 10.8)}
 TIME = "a rerun can show the full rebuild as faster than the incremental path"
 SIZE = "input size ratio by construction"
+EQUAL = "In one recorded session the two timings were about equal at that set"
+NOSPEED = "this repo makes no speed claim"
 ONE = "The time ratio at that set was about 1.0"
 OVER = "3618 over 338"
-NOTE = f"{TIME} {SIZE} {ONE} {OVER}"
+HEAD = "\n## What is built\n"
+README_NOTE = f"{TIME} {SIZE} {EQUAL}. {NOSPEED} {OVER}"
+BENCH = TABLE + f"{TIME} {SIZE} {ONE} (33.0 ms against 33.9 ms) {OVER}"
+GOOD = f"had 10.7 times as many input rows{HEAD}`[1, 2]` {README_NOTE}"
 
 
 def test_matching_numbers_give_no_problem() -> None:
     script = load()
-    readme = f"had 10.7 times as many input rows and `[1, 2]` {NOTE}"
-    assert script.compare(FRESH, readme, TABLE + NOTE, [1, 2]) == []
+    assert script.compare(FRESH, GOOD, BENCH, [1, 2]) == []
 
 
 def test_the_headline_number_must_be_in_the_opening() -> None:
     script = load()
-    late = (
-        "intro\n## What is built\nhad 10.7 times as many input rows and "
-        f"`[1, 2]` {NOTE}"
-    )
-    found = script.compare(FRESH, late, TABLE + NOTE, [1, 2])
+    late = f"intro{HEAD}had 10.7 times as many input rows and `[1, 2]` {README_NOTE}"
+    found = script.compare(FRESH, late, BENCH, [1, 2])
     assert found == ["README opening does not say: 10.7 times as many input rows"]
 
 
 def test_the_opening_may_have_its_own_sections() -> None:
     script = load()
-    early = (
-        "intro\n## The result\nhad 10.7 times as many input rows\n"
-        f"## What is built\n`[1, 2]` {NOTE}"
-    )
-    assert script.compare(FRESH, early, TABLE + NOTE, [1, 2]) == []
+    early = f"intro\n## The result\n{GOOD}"
+    assert script.compare(FRESH, early, BENCH, [1, 2]) == []
+
+
+def test_a_readme_without_the_opening_end_is_reported() -> None:
+    script = load()
+    found = script.compare(FRESH, GOOD.replace(HEAD, "\n"), BENCH, [1, 2])
+    assert found == ["README has no '## What is built' heading"]
 
 
 def test_each_wrong_number_is_reported() -> None:
@@ -62,47 +66,71 @@ def test_each_wrong_number_is_reported() -> None:
     assert found == [
         "benchmark.md row ('medium', 12): expected ['3618', '338', '10.7', '10.8'], "
         "found ['3618', '339', '10.7', '10.8']",
+        "README has no '## What is built' heading",
         "README does not say: 10.7 times as many input rows",
         f"README does not say: {OVER}",
         f"benchmark.md does not say: {OVER}",
-        *[f"README does not say: {x}" for x in (TIME, SIZE, ONE)],
-        *[f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)],
+        *[f"README does not say: {x}" for x in (TIME, SIZE)],
+        *[f"benchmark.md does not say: {x}" for x in (TIME, SIZE)],
+        *[f"README does not say: {x}" for x in (EQUAL, NOSPEED)],
+        f"benchmark.md does not say: {ONE}",
         "README does not show the migration list `[1, 2]`",
     ]
 
 
-def test_the_size_ratio_and_one_point_zero_notes_are_required() -> None:
+def test_the_size_and_no_speed_notes_are_required() -> None:
     script = load()
-    only_time = script.time_problems(TIME, NOTE)
-    assert only_time == [
-        f"README does not say: {SIZE}",
-        f"README does not say: {ONE}",
-    ]
-    assert script.time_problems(f"{NOTE}".replace(SIZE, "x"), NOTE) == [
+    assert script.time_problems(README_NOTE, BENCH) == []
+    assert script.time_problems(README_NOTE.replace(SIZE, "x"), BENCH) == [
         f"README does not say: {SIZE}"
     ]
+    assert script.time_problems(README_NOTE.replace(NOSPEED, "x"), BENCH) == [
+        f"README does not say: {NOSPEED}"
+    ]
+    assert script.time_problems("", BENCH) == [
+        f"README does not say: {x}" for x in (TIME, SIZE, EQUAL, NOSPEED)
+    ]
 
 
-def test_the_time_ratio_note_is_required_and_a_range_is_refused() -> None:
+def test_the_readme_may_not_quote_a_time_ratio_number() -> None:
     script = load()
-    assert script.time_problems(NOTE, NOTE) == []
-    assert script.time_problems("", NOTE) == [
-        f"README does not say: {x}" for x in (TIME, SIZE, ONE)
+    for quote in (
+        "The time ratio at that set was about 1.0.",
+        "a time ratio below 1.0",
+        "the time ratio was 2",
+    ):
+        found = script.time_problems(f"{README_NOTE} {quote}", BENCH)
+        assert found == ["README quotes a time ratio number"], quote
+    plain = f"{README_NOTE} Quote the row ratio, not a time ratio. 10.7"
+    assert script.time_problems(plain, BENCH) == []
+
+
+def test_the_benchmark_time_note_matches_its_table_cell() -> None:
+    script = load()
+    assert script.time_problems(README_NOTE, BENCH.replace("| 1.0 |", "| 1.2 |")) == [
+        "benchmark.md does not say: The time ratio at that set was about 1.2"
     ]
-    assert script.time_problems(NOTE, "") == [
-        f"benchmark.md does not say: {x}" for x in (TIME, SIZE, ONE)
+    assert script.time_problems(README_NOTE, BENCH.replace(ONE, "x")) == [
+        f"benchmark.md does not say: {ONE}"
     ]
+    no_row = BENCH.replace(TABLE, "")
+    assert script.time_problems(README_NOTE, no_row) == [
+        "benchmark.md has no time ratio for ('medium', 12)"
+    ]
+
+
+def test_a_range_or_a_trend_is_refused() -> None:
+    script = load()
     for claim in (
         "between 1.0 and 3.3 times as long",
         "between 1 and 3 across the six sets",
     ):
-        assert script.time_problems(f"{NOTE} {claim}", NOTE) == [
-            "README claims a range for the time ratio"
-        ]
-        assert script.time_problems(NOTE, f"{NOTE} {claim}") == [
+        found = script.time_problems(f"{README_NOTE} {claim}", BENCH)
+        assert found[0] == "README claims a range for the time ratio"
+        assert script.time_problems(README_NOTE, f"{BENCH} {claim}") == [
             "benchmark.md claims a range for the time ratio"
         ]
-    grows = script.time_problems(NOTE + " larger for the larger sets", NOTE)
+    grows = script.time_problems(README_NOTE + " larger for the larger sets", BENCH)
     assert grows == ["README says the time ratio grows with the data"]
 
 

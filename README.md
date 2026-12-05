@@ -6,22 +6,22 @@ Status: nothing has run on Snowflake yet. No test and no workflow connects to a 
 
 ## The problem
 
-Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and proving the SQL for them normally needs an account. A ledger load also has a choice to make on each new batch: rebuild the core table from every raw row, or merge only the new rows into it.
+Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and this repo has no account to run them on. A ledger load also has a choice to make on each new batch: rebuild the core table from every raw row, or merge only the new rows into it.
 
 ## What was measured
 
-- The incremental merge into `CORE` (newest row per `line_id`) against a full rebuild, on DuckDB on this machine, for each synthetic set listed in [docs/benchmark.md](docs/benchmark.md). Both final tables are compared first. Rows are derived from table sizes.
+- Compares the incremental merge into `CORE` (newest row per `line_id`) with a full rebuild, on DuckDB on this machine, for each synthetic set listed in [docs/benchmark.md](docs/benchmark.md). Both final tables are compared first. Row counts come from the table sizes, not from an engine counter.
 - For each Snowflake feature, which of three labels it gets, so a reader can see what was run and what was not:
-  - Ran locally: the code ran on this machine, on DuckDB for SQL that DuckDB can run.
+  - Ran locally: the code ran on this machine, on DuckDB, in Snowpark local testing mode, or as a model of a Snowflake rule. None of it ran on Snowflake.
   - Checked as text: a parser or a rule checker read the SQL and nothing executed it.
-  - Written, linted, not run yet: no local tool can run it.
+  - Written, linted, not run yet: this repo has no local way to run it.
 
   [docs/fake-limits.md](docs/fake-limits.md) lists the label per feature and which statement kinds sqlglot cannot parse.
 
 ## The result
 
-- For the medium set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. Check: `make check` recomputes the row ratio and both row counts with `scripts/reproduce_readme.py --check`.
-- The time ratio at that set was about 1.0, so the merge was not faster there. That timing is a record of one session in [docs/benchmark.md](docs/benchmark.md), and nothing reruns it.
+- For the medium set (the medium synthetic set) with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. Check: `make check` recomputes the row ratio and both row counts with `scripts/reproduce_readme.py --check`.
+- In one recorded session the two timings were about equal at that set ([docs/benchmark.md](docs/benchmark.md)). Nothing reruns them, so this repo makes no speed claim.
 - Nothing has run on Snowflake, so there is no Snowflake result. The table under "What ran locally and what did not" gives the label of each area.
 
 ## What is built
@@ -87,7 +87,7 @@ To run the benchmark (DuckDB on this machine, not Snowflake):
 .venv/bin/python benchmarks/run.py --sizes medium --months 12
 ```
 
-It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). The 10.7 is an input size ratio by construction: rows in `RAW` over rows in the new batch. The time ratio at that set was about 1.0. Rows are derived from table sizes, and `make check` recomputes this ratio. Timings vary from run to run, and at 12 months the two paths take about the same time, so a rerun can show the full rebuild as faster than the incremental path (a time ratio below 1.0). [docs/benchmark.md](docs/benchmark.md) records one session, and `make check` compares only the row columns of that table. Quote the row ratio, not a time ratio.
+It compares both final tables first and prints the timings only if they match. For the medium set with 12 months (command above) the full rebuild had 10.7 times as many input rows as the incremental merge (DuckDB, this machine). The 10.7 is an input size ratio by construction: rows in `RAW` over rows in the new batch. Row counts come from the table sizes, not from an engine counter, and `make check` recomputes this ratio. Timings vary from run to run, and at 12 months the two paths take about the same time, so a rerun can show the full rebuild as faster than the incremental path. [docs/benchmark.md](docs/benchmark.md) records one session, and `make check` compares only the row columns of that table. Quote the row ratio, not a time ratio.
 
 ## What ran locally and what did not
 

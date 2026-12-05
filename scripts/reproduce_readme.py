@@ -74,9 +74,11 @@ def compare(
             problems.append(f"benchmark.md row {key}: expected {want}, found {have}")
     if HEADLINE in fresh:
         phrase = f"{fresh[HEADLINE][2]:.1f} times as many input rows"
+        if OPENING_END not in readme:
+            problems.append(f"README has no {OPENING_END.strip()!r} heading")
         if phrase not in readme:
             problems.append(f"README does not say: {phrase}")
-        elif phrase not in readme.split(OPENING_END)[0]:
+        elif OPENING_END in readme and phrase not in readme.split(OPENING_END)[0]:
             problems.append(f"README opening does not say: {phrase}")
         pair = f"{fresh[HEADLINE][0]} over {fresh[HEADLINE][1]}"
         for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
@@ -91,22 +93,33 @@ def compare(
 
 TIME_NOTE = "a rerun can show the full rebuild as faster than the incremental path"
 SIZE_NOTE = "input size ratio by construction"
-ONE_NOTE = "The time ratio at that set was about 1.0"
+EQUAL_NOTE = "In one recorded session the two timings were about equal at that set"
+NO_SPEED_NOTE = "this repo makes no speed claim"
+ONE_NOTE = "The time ratio at that set was about"
 RANGE_CLAIM = re.compile(r"between \d+(?:\.\d+)? and \d+(?:\.\d+)? (?:times|across)")
+QUOTED_TIME = re.compile(r"time ratio[^.\n]*\d")
 
 
 def time_problems(readme: str, benchmark_md: str) -> list[str]:
     problems = []
     for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
-        if TIME_NOTE not in text:
-            problems.append(f"{label} does not say: {TIME_NOTE}")
-        for note in (SIZE_NOTE, ONE_NOTE):
+        for note in (TIME_NOTE, SIZE_NOTE):
             if note not in text:
                 problems.append(f"{label} does not say: {note}")
         if RANGE_CLAIM.search(text):
             problems.append(f"{label} claims a range for the time ratio")
         if "larger for the larger sets" in text:
             problems.append(f"{label} says the time ratio grows with the data")
+    for note in (EQUAL_NOTE, NO_SPEED_NOTE):
+        if note not in readme:
+            problems.append(f"README does not say: {note}")
+    if QUOTED_TIME.search(readme):
+        problems.append("README quotes a time ratio number")
+    row = table_rows(benchmark_md).get(HEADLINE)
+    if row is None:
+        problems.append(f"benchmark.md has no time ratio for {HEADLINE}")
+    elif f"{ONE_NOTE} {row[6]} (" not in benchmark_md:
+        problems.append(f"benchmark.md does not say: {ONE_NOTE} {row[6]}")
     return problems
 
 
