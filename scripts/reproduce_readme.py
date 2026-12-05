@@ -1,3 +1,10 @@
+"""Tie README numbers to docs/benchmark.md and fresh runs.
+
+The speed check reads listed words, not meaning. A README sentence with a
+word from SPEED_WORDS fails unless it is in ALLOWED_SPEED, so a speed claim
+phrased with other words still passes.
+"""
+
 import importlib.util
 import os
 import re
@@ -100,8 +107,65 @@ EQUAL_BAND = (0.9, 1.1)
 RANGE_CLAIM = re.compile(
     r"between\s+\d+(?:\.\d+)?\s+and\s+\d+(?:\.\d+)?\s+(?:times|across)", re.IGNORECASE
 )
-QUOTED_TIME = re.compile(r"time\s+ratio[^.]*?\d", re.IGNORECASE)
-SPEED_CLAIM = re.compile(r"times\s+(?:as\s+long|faster|slower|quicker)", re.IGNORECASE)
+SPEED_WORDS = re.compile(
+    r"\b(?:fast\w*|slow\w*|quick\w*|speed\w*|twice|half\s+the\s+time"
+    r"|timings?|time\s+ratio|same\s+time|as\s+long|longer|shorter|equal\w*"
+    r"|outperform\w*|beats?|times\b(?!\s+as\s+many\b)"
+    r"|\d+(?:\.\d+)?\s*(?:x|ms|s|sec\w*|milliseconds?|minutes?))\b",
+    re.IGNORECASE,
+)
+ALLOWED_SPEED = (
+    "This is an input size ratio by construction (rows in `RAW` over rows in "
+    "the new batch: 3618 over 338), not a speed result.",
+    "In one recorded session the two timings were about equal at that set "
+    "([docs/benchmark.md](docs/benchmark.md)).",
+    "Nothing reruns them, so this repo makes no speed claim.",
+    "The clustering key file is optional and makes no speed claim: the "
+    "documentation describes clustering for tables of multiple terabytes, and "
+    "this data is far smaller.",
+    "It compares both final tables first and prints the timings only if they match.",
+    "Timings vary from run to run, and at 12 months the two paths take about "
+    "the same time, so a rerun can show the full rebuild as faster than the "
+    "incremental path.",
+    "Quote the row ratio, not a time ratio.",
+    "`scripts/reproduce_readme.py --check` refuses a README sentence with a "
+    "listed speed word (such as faster, twice or time ratio) unless the "
+    "sentence is on its allowed list.",
+)
+BLOCK_LINE = re.compile(r"(?:[-*+]\s|#|\||\d+\.\s|```)")
+MARKER = re.compile(r"^(?:[-*+]|#+|\d+\.)\s+")
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def blocks(text: str) -> list[str]:
+    out: list[str] = []
+    closed = True
+    for line in text.split("\n"):
+        flat = " ".join(line.split())
+        if not flat:
+            closed = True
+            continue
+        if closed or BLOCK_LINE.match(flat):
+            out.append(flat)
+        else:
+            out[-1] += " " + flat
+        closed = flat.startswith(("#", "|", "```"))
+    return out
+
+
+def sentences(text: str) -> list[str]:
+    out = []
+    for block in blocks(text):
+        out += [s for s in SENTENCE_END.split(MARKER.sub("", block)) if s]
+    return out
+
+
+def speed_sentences(text: str) -> list[str]:
+    return [
+        s for s in sentences(text) if SPEED_WORDS.search(s) and s not in ALLOWED_SPEED
+    ]
+
+
 GROWS = re.compile(r"larger\s+for\s+the\s+larger\s+sets", re.IGNORECASE)
 
 
@@ -118,10 +182,8 @@ def time_problems(readme: str, benchmark_md: str) -> list[str]:
     for note in (EQUAL_NOTE, NO_SPEED_NOTE):
         if note not in readme:
             problems.append(f"README does not say: {note}")
-    if QUOTED_TIME.search(readme):
-        problems.append("README quotes a time ratio number")
-    if SPEED_CLAIM.search(readme):
-        problems.append("README makes a speed claim")
+    for sentence in speed_sentences(readme):
+        problems.append(f"README compares the speed of the two paths: {sentence}")
     row = table_rows(benchmark_md).get(HEADLINE)
     if row is None:
         problems.append(f"benchmark.md has no time ratio for {HEADLINE}")
