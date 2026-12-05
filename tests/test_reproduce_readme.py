@@ -389,3 +389,11 @@ def test_long_input_without_a_full_stop_is_checked_quickly() -> None:
     found = script.speed_sentences(text)
     assert len(found) == 1
     assert found[0].startswith("time ratio time ratio")
+
+
+def test_a_long_wrapped_paragraph_is_one_block() -> None:
+    script = load()
+    text = "word\n" * 100000
+    found = script.blocks(text)
+    assert len(found) == 1
+    assert found[0] == " ".join(["word"] * 100000)

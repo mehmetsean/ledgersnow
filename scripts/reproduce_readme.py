@@ -1,10 +1,3 @@
-"""Tie README numbers to docs/benchmark.md and fresh runs.
-
-The speed check reads listed words, not meaning. A README sentence with a
-word from SPEED_WORDS fails unless it is in ALLOWED_SPEED, so a speed claim
-phrased with other words still passes.
-"""
-
 import importlib.util
 import os
 import re
@@ -138,7 +131,7 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def blocks(text: str) -> list[str]:
-    out: list[str] = []
+    parts: list[list[str]] = []
     closed = True
     for line in text.split("\n"):
         flat = " ".join(line.split())
@@ -146,11 +139,11 @@ def blocks(text: str) -> list[str]:
             closed = True
             continue
         if closed or BLOCK_LINE.match(flat):
-            out.append(flat)
+            parts.append([flat])
         else:
-            out[-1] += " " + flat
+            parts[-1].append(flat)
         closed = flat.startswith(("#", "|", "```"))
-    return out
+    return [" ".join(part) for part in parts]
 
 
 def sentences(text: str) -> list[str]:
