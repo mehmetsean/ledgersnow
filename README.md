@@ -1,26 +1,28 @@
 # ledgersnow
 
-A small Snowflake project for finance ledger data, with a DuckDB stand-in for the tests.
+A small Snowflake project for finance ledger data, with a DuckDB stand-in for the tests. All data is synthetic, made by synthbiz at a pinned commit ([DATA.md](DATA.md)). Not affiliated with Snowflake Inc.
 
 Status: nothing has run on Snowflake yet. No test and no workflow connects to a Snowflake account.
 
-What is built:
+## The problem
 
-- Load and change capture: stages, COPY INTO and streams as local models, a MERGE into `CORE` that keeps the newest row per `line_id`, a task graph and a dynamic table.
-- Security, cost and release SQL: roles, grants, a masking policy and a row access policy, a resource monitor, a warehouse, and clone and swap statements, with one Snowpark procedure and function.
-- A local demo report, a benchmark and a proof script that the repo owner runs by hand on an account (never run yet).
+Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and proving the SQL for them normally needs an account. A ledger load also has a choice to make on each new batch: rebuild the core table from every raw row, or merge only the new rows into it.
 
-One number you can check: for the medium set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. The time ratio at that set was about 1.0. `make check` recomputes the row ratio.
+## What was measured
 
-Why: Snowflake has its own objects (stages, COPY INTO with load metadata, streams, tasks, dynamic tables, policies, resource monitors, clones, Time Travel), and proving the SQL for them normally needs an account. This repo keeps three kinds of claims apart, so a reader can see what was run and what was not:
+- The incremental merge into `CORE` (newest row per `line_id`) against a full rebuild, on DuckDB on this machine, for each synthetic set listed in [docs/benchmark.md](docs/benchmark.md). Both final tables are compared first. Rows are derived from table sizes.
+- For each Snowflake feature, which of three labels it gets, so a reader can see what was run and what was not:
+  - Ran locally: the code ran on this machine, on DuckDB for SQL that DuckDB can run.
+  - Checked as text: a parser or a rule checker read the SQL and nothing executed it.
+  - Written, linted, not run yet: no local tool can run it.
 
-- Ran locally: the code ran on this machine, on DuckDB for SQL that DuckDB can run.
-- Checked as text: a parser or a rule checker read the SQL and nothing executed it.
-- Written, linted, not run yet: no local tool can run it.
+  [docs/fake-limits.md](docs/fake-limits.md) lists the label per feature and which statement kinds sqlglot cannot parse.
 
-[docs/fake-limits.md](docs/fake-limits.md) lists, for each feature, which label it gets and which statement kinds sqlglot cannot parse. All data is synthetic, made by synthbiz at a pinned commit ([DATA.md](DATA.md)).
+## The result
 
-Not affiliated with Snowflake Inc.
+- For the medium set with 12 months, a full rebuild reads 10.7 times as many input rows as the incremental merge (DuckDB, this machine). This is an input size ratio by construction (rows in `RAW` over rows in the new batch: 3618 over 338), not a speed result. Check: `make check` recomputes the row ratio and both row counts with `scripts/reproduce_readme.py --check`.
+- The time ratio at that set was about 1.0, so the merge was not faster there. That timing is a record of one session in [docs/benchmark.md](docs/benchmark.md), and nothing reruns it.
+- Nothing has run on Snowflake, so there is no Snowflake result. The table under "What ran locally and what did not" gives the label of each area.
 
 ## What is built
 

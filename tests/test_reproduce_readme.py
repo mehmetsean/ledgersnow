@@ -36,11 +36,23 @@ def test_matching_numbers_give_no_problem() -> None:
     assert script.compare(FRESH, readme, TABLE + NOTE, [1, 2]) == []
 
 
-def test_the_headline_number_must_be_in_the_first_section() -> None:
+def test_the_headline_number_must_be_in_the_opening() -> None:
     script = load()
-    late = f"intro\n## Later\nhad 10.7 times as many input rows and `[1, 2]` {NOTE}"
+    late = (
+        "intro\n## What is built\nhad 10.7 times as many input rows and "
+        f"`[1, 2]` {NOTE}"
+    )
     found = script.compare(FRESH, late, TABLE + NOTE, [1, 2])
-    assert found == ["README first section does not say: 10.7 times as many input rows"]
+    assert found == ["README opening does not say: 10.7 times as many input rows"]
+
+
+def test_the_opening_may_have_its_own_sections() -> None:
+    script = load()
+    early = (
+        "intro\n## The result\nhad 10.7 times as many input rows\n"
+        f"## What is built\n`[1, 2]` {NOTE}"
+    )
+    assert script.compare(FRESH, early, TABLE + NOTE, [1, 2]) == []
 
 
 def test_each_wrong_number_is_reported() -> None:

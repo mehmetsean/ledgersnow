@@ -9,6 +9,7 @@ from types import ModuleType
 
 ROOT = Path(__file__).resolve().parent.parent
 HEADLINE = ("medium", 12)
+OPENING_END = "\n## What is built"
 
 
 def load_bench() -> ModuleType:
@@ -75,8 +76,8 @@ def compare(
         phrase = f"{fresh[HEADLINE][2]:.1f} times as many input rows"
         if phrase not in readme:
             problems.append(f"README does not say: {phrase}")
-        elif phrase not in readme.split("\n## ")[0]:
-            problems.append(f"README first section does not say: {phrase}")
+        elif phrase not in readme.split(OPENING_END)[0]:
+            problems.append(f"README opening does not say: {phrase}")
         pair = f"{fresh[HEADLINE][0]} over {fresh[HEADLINE][1]}"
         for label, text in (("README", readme), ("benchmark.md", benchmark_md)):
             if pair not in text:
