@@ -40,9 +40,9 @@ EQUAL_LINE = (
 )
 NOSPEED_LINE = "Nothing reruns them, so this repo makes no speed claim."
 TIME_LINE = (
-    "Timings vary from run to run, and at 12 months the two paths take about "
-    "the same time, so a rerun can show the full rebuild as faster than the "
-    "incremental path."
+    "Timings vary from run to run, and for the medium set at 12 months the two "
+    "paths took about the same time in that session, so a rerun can show the "
+    "full rebuild as faster than the incremental path."
 )
 NOTE_LINES = [SIZE_LINE, EQUAL_LINE, NOSPEED_LINE, TIME_LINE]
 README_NOTE = " ".join(NOTE_LINES)

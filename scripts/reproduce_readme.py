@@ -117,9 +117,9 @@ ALLOWED_SPEED = (
     "documentation describes clustering for tables of multiple terabytes, and "
     "this data is far smaller.",
     "It compares both final tables first and prints the timings only if they match.",
-    "Timings vary from run to run, and at 12 months the two paths take about "
-    "the same time, so a rerun can show the full rebuild as faster than the "
-    "incremental path.",
+    "Timings vary from run to run, and for the medium set at 12 months the two "
+    "paths took about the same time in that session, so a rerun can show the "
+    "full rebuild as faster than the incremental path.",
     "Quote the row ratio, not a time ratio.",
     "`scripts/reproduce_readme.py --check` refuses a README sentence with a "
     "listed speed word (such as faster, twice or time ratio) unless the "
