@@ -115,7 +115,8 @@ ALLOWED_SPEED = (
     "Nothing reruns them, so this repo makes no speed claim.",
     "The clustering key file is optional and makes no speed claim: the "
     "documentation describes clustering for tables of multiple terabytes, and "
-    "this data is far smaller.",
+    "this data is far smaller (source and read date in "
+    "[docs/cost.md](docs/cost.md)).",
     "It compares both final tables first and prints the timings only if they match.",
     "Timings vary from run to run, and for the medium set at 12 months the two "
     "paths took about the same time in that session, so a rerun can show the "

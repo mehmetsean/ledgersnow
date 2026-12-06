@@ -92,6 +92,12 @@ def test_version_matches_package() -> None:
     assert ledgersnow.__version__ == "0.1.0"
 
 
+def test_version_matches_newest_changelog_heading() -> None:
+    headings = re.findall(r"^## (\d+\.\d+\.\d+)$", read("CHANGELOG.md"), re.MULTILINE)
+    assert headings
+    assert headings[0] == ledgersnow.__version__
+
+
 def test_readme_first_section_states_nothing_ran_on_snowflake() -> None:
     first = read("README.md").split("\n## ")[0]
     assert "nothing has run on Snowflake yet" in first
@@ -188,28 +194,27 @@ def test_workflow_matches_make_check() -> None:
     assert [s for s in steps if s != "setup"] == check_line.group(1).split()
 
 
-def test_every_job_has_timeout_and_runner_condition() -> None:
+def test_every_job_has_timeout_and_runs_on_ubuntu() -> None:
     workflow = read(".github/workflows/ci.yml")
     jobs = re.findall(r"^  (\w+):\n    name:", workflow, re.MULTILINE)
     assert jobs == ["test", "ci"]
     assert workflow.count("timeout-minutes:") == len(jobs)
     runners = re.findall(r"runs-on: (.*)", workflow)
-    assert len(runners) == len(jobs)
-    for runner in runners:
-        assert "self-hosted" in runner
-        assert "ubuntu-latest" in runner
+    assert runners == ["ubuntu-latest"] * len(jobs)
+    assert "private" not in workflow
+    assert "self-hosted" not in workflow
 
 
-def test_codeql_job_is_skipped_while_the_repo_is_private() -> None:
+def test_codeql_job_runs_on_ubuntu() -> None:
     workflow = read(".github/workflows/codeql.yml")
-    assert workflow.count("runs-on:") == 1
+    assert re.findall(r"runs-on: (.*)", workflow) == ["ubuntu-latest"]
+    assert "private" not in workflow
     assert "schedule:" not in workflow
     assert "timeout-minutes: 30" in workflow
-    assert "if: github.event.repository.private == false" in workflow
     assert "persist-credentials: false" in workflow
     for line in re.findall(r"uses: (.*)", workflow):
         assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40} # v[\d.]+", line), line
 
 
-def test_dependabot_file_waits_for_public() -> None:
+def test_no_dependabot_file() -> None:
     assert not (ROOT / ".github" / "dependabot.yml").exists()
