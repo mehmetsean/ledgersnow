@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 (2026-12-05)
+
 - Scaffold: pinned stack, license fields, local check, workflow.
 - Table and column names read from synthbiz at tag v0.3.0.
 - SQL splitter and text checks, with structural rules for the statement kinds that sqlglot returns as generic commands.
