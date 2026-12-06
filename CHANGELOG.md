@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0
+
 - Scaffold: pinned stack, license fields, local check, workflow.
-- Table and column names read from synthbiz at tag v0.3.0.
+- Table and column names read from synthbiz at tag v0.3.0 (commit 5ce1ee1e0b555e52c168f271303bb99308a3eaa7; check command in DATA.md).
 - SQL splitter and text checks, with structural rules for the statement kinds that sqlglot returns as generic commands.
 - Rewrites that turn Snowflake DDL into DuckDB DDL, and a list of statement kinds that are skipped.
 - Migration runner on DuckDB with a meta table and a refusal when an applied file changed.
@@ -27,5 +29,5 @@
 - Docs: the time ratio range is gone from the README and the benchmark file, the external stage and the ops queries moved to a v0.2 section of the spec, and serverless task credits are named as outside the monitor and the bound.
 - Proof run: one helper sends `USE SECONDARY ROLES NONE` after every `USE ROLE`, so the teardown and the usage read are covered too, and an interrupted run whose evidence write fails exits 130 when the teardown was clean. The dry run prints the pair before the usage query and before the teardown drops as well.
 - Acceptance fixes: the proof script sends USE SECONDARY ROLES NONE after each step role, the release step is three steps (17 steps, 190 statements), the headline 10.7 is named an input size ratio, the left-behind lines print before the evidence is saved, and sqlcheck reads a dollar quote only at a token start and refuses ACCOUNTADMIN and PUBLIC grant targets.
-- A CodeQL workflow on push, pull request and manual runs, whose job is skipped while the repo is private. The Dependabot file waits for the public switch.
+- A CodeQL workflow on push to main, pull request and manual runs. No Dependabot file.
 - Fixes to file handling, the credit estimate, wheel data and stream state names: `FakeStage.put`, `load_migrations`, `install_macros`, `check_file` and `accounts_json` read input through `read_plain`, which refuses a symbolic link and any file that is not regular; `FakeStage.put`, `split_journal_lines` and the proof upload folder write to a temporary file and rename it onto the target name; the proof usage number is called an estimate (the 60 second minimum is billed per warehouse start); the SQL files and `credits.toml` ship inside the wheel and are found through `importlib.resources`; and stream state table names no longer collide.

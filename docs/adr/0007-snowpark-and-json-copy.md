@@ -39,6 +39,6 @@ N accounts, B bytes of JSON. Parsing and checking the text: O(B). Flatten: O(N).
 
 - `register.sql` imports the two handler files from `RAW.ledger_stage`, and only the proof script uploads them (`PUT` statements built in `plan.py`). It was never run.
 - The handlers ran only in Snowpark local testing mode. They were never registered or called on Snowflake, and the register SQL is checked as text only.
-- Local testing mode returns sums as floating point numbers, so the handler converts them to integers. Very large sums are not exact in that mode, and no test covers them.
+- The handler converts the sums to integers. No test covers very large sums.
 - The `VARIANT` and `FLATTEN` rewrites cover the forms used in this repo and not the general Snowflake syntax. The path rewrite takes one unquoted name after the colon. Nested, indexed and quoted paths, and other `FLATTEN` forms, raise `DialectError`.
 - The JSON copy ran on DuckDB `JSON` only. How Snowflake loads, stores or flattens it was not run.
