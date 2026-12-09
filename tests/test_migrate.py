@@ -366,3 +366,19 @@ def test_non_database_error_rolls_back_and_propagates(
     with pytest.raises(duckdb.CatalogException):
         conn.execute("SELECT * FROM t")
     assert apply(conn, [mig(1, "CREATE TABLE t (a INTEGER)")]) == [1]
+
+
+def test_read_error_raises_for_any_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put(tmp_path, "V001__a.sql")
+
+    def fail(path: Path, limit: int) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("ledgersnow.migrate.read_plain", fail)
+    with pytest.raises(
+        MigrationError,
+        match=re.escape("cannot read migration file V001__a.sql: Permission denied"),
+    ):
+        load_migrations(tmp_path)
