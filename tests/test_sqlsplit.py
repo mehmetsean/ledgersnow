@@ -1,7 +1,15 @@
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ledgersnow.sqlcheck import check_text, normalize, scan, split_statements
+from ledgersnow.sqlcheck import (
+    Seg,
+    _read_token,
+    _starts_token,
+    check_text,
+    normalize,
+    scan,
+    split_statements,
+)
 
 SAFE = "abcdefghij XYZ_0123456789,()="
 safe_text = st.text(alphabet=SAFE, min_size=1, max_size=20).filter(
@@ -140,3 +148,44 @@ def test_dollars_at_a_token_start_still_quote() -> None:
 
 def test_check_text_accepts_dollars_inside_a_word() -> None:
     assert check_text("SELECT a$$b FROM t;") == []
+
+
+def slow_scan(text: str) -> tuple[list[list[Seg]], str | None]:
+    statements: list[list[Seg]] = []
+    current: list[Seg] = []
+    code = ""
+    open_kind = None
+    i = 0
+    while i < len(text):
+        if text[i] == ";":
+            if code:
+                current.append(("code", code))
+                code = ""
+            statements.append(current)
+            current = []
+            i += 1
+        elif _starts_token(text, i):
+            if code:
+                current.append(("code", code))
+                code = ""
+            kind, end, closed = _read_token(text, i)
+            current.append((kind, text[i:end]))
+            if not closed:
+                open_kind = kind
+            i = end
+        else:
+            code += text[i]
+            i += 1
+    if code:
+        current.append(("code", code))
+    statements.append(current)
+    return statements, open_kind
+
+
+@given(st.text(alphabet="ab $;'\"/*-\n\\_"))
+def test_scan_matches_a_char_by_char_scan(text: str) -> None:
+    assert scan(text) == slow_scan(text)
+
+
+def test_scan_keeps_long_plain_text_whole() -> None:
+    assert scan("SELECT 1 FROM t") == ([[("code", "SELECT 1 FROM t")]], None)
