@@ -19,6 +19,7 @@ MAX_FILE_BYTES = 1_000_000
 
 Seg = tuple[str, str]
 BARE_ROLES = frozenset({"ACCOUNTADMIN", "PUBLIC"})
+SPECIAL_RE = re.compile(r"[;'\"/$-]")
 
 
 @dataclass(frozen=True)
@@ -103,8 +104,10 @@ def scan(text: str) -> tuple[list[list[Seg]], str | None]:
                 open_kind = kind
             i = end
         else:
-            code.append(text[i])
-            i += 1
+            m = SPECIAL_RE.search(text, i + 1)
+            end = m.start() if m else n
+            code.append(text[i:end])
+            i = end
     flush()
     statements.append(current)
     return statements, open_kind
